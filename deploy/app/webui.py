@@ -129,7 +129,7 @@ SETTINGS_SCHEMA = [
         ("watchdog.login_settle_seconds", "Пауза перед авто-входом, с", "Login settle, s", "int", ""),
         ("watchdog.login_retry_seconds", "Повтор входа, с", "Login retry, s", "int", ""),
         ("watchdog.planned_restart.enabled", "Плановая перезагрузка VM", "Planned VM restart", "bool",
-         "против утечки памяти steam.exe: мир штатно останавливается через exit1.txt, затем перезагрузка VM"),
+         "против утечки памяти steam.exe: игрокам — отсчёт 5 мин (exit5.txt), мир останавливается штатно, затем перезагрузка VM"),
         ("watchdog.planned_restart.steam_rss_mb", "Steam, МБ — перезагрузить в окне", "Steam MB — restart in window",
          "int", "0 = не учитывать"),
         ("watchdog.planned_restart.steam_rss_hard_mb", "Steam, МБ — перезагрузить сразу", "Steam MB — restart now",

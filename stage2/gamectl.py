@@ -20,27 +20,37 @@ import sysinfo
 LOCKED_OPS = ("stopgame", "restartgame", "restartsteam", "restartvm")
 
 WORLD_EXIT_WAIT = 180  # 3 минуты на корректную остановку мира после exit1.txt
+# Файлы-флаги сервера (ZGameManager.CheckExit): exit.txt — выход сразу, exit1.txt — игрокам
+# отсчёт 60 с (MsgServerStop), exit5.txt — отсчёт 300 с; затем мир сохраняется и игра закрывается.
+EXIT5_WAIT = 480       # 5 минут отсчёта + сохранение
 
 
-def request_world_exit(cfg, wait=WORLD_EXIT_WAIT):
+def request_world_exit(cfg, wait=WORLD_EXIT_WAIT, flag="exit1.txt"):
     """Просит мир сохраниться и остановиться корректно перед тем, как рубить
-    Steam/игру/VM: кладёт пустой ``exit1.txt`` в корень активного мира (сервер
-    сам подхватывает флаг и завершается штатно) и ждёт ``wait`` секунд. Если
-    игра не запущена — миру нечего останавливать, exit1.txt не нужен."""
+    Steam/игру/VM: кладёт пустой флаг ``flag`` в корень активного мира (сервер
+    сам подхватывает его, показывает игрокам отсчёт и завершается штатно) и ждёт
+    до ``wait`` секунд — пока процесс игры не закроется. Если игра не запущена —
+    миру нечего останавливать, флаг не нужен."""
     if not game_running(cfg):
         return
     world_dir = players.find_world_dir(cfg)
     if not world_dir:
-        logging.warning("gamectl: игра запущена, но каталог мира не найден — exit1.txt не создан")
+        logging.warning("gamectl: игра запущена, но каталог мира не найден — %s не создан", flag)
         return
-    path = os.path.join(world_dir, "exit1.txt")
+    path = os.path.join(world_dir, flag)
     try:
         open(path, "w", encoding="utf-8").close()
     except OSError as e:
         logging.warning("gamectl: не удалось создать %s: %s", path, e)
         return
-    logging.info("gamectl: %s создан — жду %d с корректной остановки мира", path, wait)
-    time.sleep(wait)
+    logging.info("gamectl: %s создан — жду до %d с корректной остановки мира", path, wait)
+    t0 = time.time()
+    while time.time() - t0 < wait:
+        time.sleep(5)
+        if not game_running(cfg):
+            logging.info("gamectl: игра закрылась через %d с после %s", time.time() - t0, flag)
+            time.sleep(5)  # дать дописать файлы
+            return
 
 
 def _run(cmd, timeout=30):
@@ -136,8 +146,8 @@ def restart_steam(cfg):
     return False, key, params
 
 
-def restart_vm(cfg, reason="SigmaSteamBot restart"):
-    request_world_exit(cfg)
+def restart_vm(cfg, reason="SigmaSteamBot restart", flag="exit1.txt", wait=WORLD_EXIT_WAIT):
+    request_world_exit(cfg, wait, flag)
     rc, out, err = _run(["shutdown", "/r", "/t", "3", "/f", "/c", reason], timeout=10)
     return rc == 0, (err or out or ("rc=%d" % rc))
 

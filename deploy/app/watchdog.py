@@ -227,7 +227,7 @@ class Watchdog(threading.Thread):
     # ---------- плановая перезагрузка VM ----------
     # steam.exe течёт (~1 ГБ RSS/сутки) и через ~неделю падает с OUT OF MEMORY, а игра
     # без Steam уходит в простой. Поэтому VM перезагружается заранее: мир штатно
-    # останавливается через exit1.txt (gamectl.restart_vm), после загрузки супервизор
+    # останавливается через exit5.txt — игроки видят 5-минутный отсчёт (gamectl.restart_vm), после загрузки супервизор
     # поднимает Steam, игру и автовход сам.
 
     def _in_window(self, now):
@@ -274,6 +274,7 @@ class Watchdog(threading.Thread):
             self.state.data["planned_restart_reason"] = reason
         self.state.save()
         self.alert(self._t("wd_alert.planned_restart", reason=reason))
-        ok, text = gamectl.restart_vm(self.cfg, reason="SigmaSteamBot planned restart")
+        ok, text = gamectl.restart_vm(self.cfg, reason="SigmaSteamBot planned restart",
+                                      flag="exit5.txt", wait=gamectl.EXIT5_WAIT)
         if not ok:
             self.alert(self._t("wd_alert.result_fail", msg=text))
