@@ -96,7 +96,15 @@
     "grace_after_launch_seconds": 150,
     "max_restarts_per_hour": 8,
     "login_settle_seconds": 40,
-    "login_retry_seconds": 120
+    "login_retry_seconds": 120,
+    "planned_restart": {
+      "enabled": true,
+      "steam_rss_mb": 4000,
+      "steam_rss_hard_mb": 6000,
+      "max_uptime_days": 5,
+      "window": "05:00-08:00",
+      "max_online": 1
+    }
   },
 
   "game_window_size": [1024, 768],

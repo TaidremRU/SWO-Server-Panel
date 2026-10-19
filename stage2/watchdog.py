@@ -1,13 +1,23 @@
 # -*- coding: utf-8 -*-
 """Watchdog: поддерживает Steam и игру запущенными, шлёт события в Telegram."""
+import datetime
 import logging
 import threading
 import time
 from collections import deque
 
+import common
 import gamectl
 import i18n
+import players
 import sysinfo
+
+try:
+    import psutil
+except Exception:  # noqa: BLE001
+    psutil = None
+
+MB = 1024 * 1024
 
 
 class Watchdog(threading.Thread):
@@ -57,6 +67,13 @@ class Watchdog(threading.Thread):
         self.poll = self.cfg.get("poll_seconds", 30)
         self.login_settle = wd.get("login_settle_seconds", 25)
         self.login_retry = wd.get("login_retry_seconds", 120)
+        pr = wd.get("planned_restart") or {}
+        self.pr_enabled = pr.get("enabled", True)
+        self.pr_rss_mb = pr.get("steam_rss_mb", 4000)
+        self.pr_hard_mb = pr.get("steam_rss_hard_mb", 6000)
+        self.pr_max_days = pr.get("max_uptime_days", 5)
+        self.pr_window = pr.get("window", "05:00-08:00")
+        self.pr_max_online = pr.get("max_online", 1)
 
     def stop(self):
         self._stop.set()
@@ -167,6 +184,12 @@ class Watchdog(threading.Thread):
                     and time.time() >= self._login_next):
                 self._start_login()
 
+        if self.enabled and self.pr_enabled and steam_up:
+            try:
+                self._planned_restart_check()
+            except Exception:  # noqa: BLE001
+                logging.exception("watchdog: planned restart check error")
+
         try:
             snap = sysinfo.collect(cfg, self.state)
             with self.state.lock:
@@ -200,3 +223,57 @@ class Watchdog(threading.Thread):
                 self.alert(self._t("wd_alert.login_retry", sec=self.login_retry))
 
         threading.Thread(target=work, name="autologin", daemon=True).start()
+
+    # ---------- плановая перезагрузка VM ----------
+    # steam.exe течёт (~1 ГБ RSS/сутки) и через ~неделю падает с OUT OF MEMORY, а игра
+    # без Steam уходит в простой. Поэтому VM перезагружается заранее: мир штатно
+    # останавливается через exit1.txt (gamectl.restart_vm), после загрузки супервизор
+    # поднимает Steam, игру и автовход сам.
+
+    def _in_window(self, now):
+        """-> (в окне?, минут до конца окна). Окно ``HH:MM-HH:MM``, может переходить через полночь."""
+        try:
+            a, b = [x.strip() for x in str(self.pr_window).split("-", 1)]
+            ah, am = (int(v) for v in a.split(":"))
+            bh, bm = (int(v) for v in b.split(":"))
+        except ValueError:
+            return False, 0
+        cur, start, end = now.hour * 60 + now.minute, ah * 60 + am, bh * 60 + bm
+        if start <= end:
+            inside = start <= cur < end
+        else:
+            inside = cur >= start or cur < end
+        return inside, (end - cur) % 1440
+
+    def _planned_restart_check(self):
+        if psutil is None:
+            return
+        rss = sum(p.memory_info().rss for p in sysinfo.find_procs(["steam.exe"])) // MB
+        up_days = (time.time() - psutil.boot_time()) / 86400
+        hard = self.pr_hard_mb and rss >= self.pr_hard_mb
+        soft = (self.pr_rss_mb and rss >= self.pr_rss_mb) or (self.pr_max_days and up_days >= self.pr_max_days)
+        if not (hard or soft):
+            return
+        if hard:
+            reason = self._t("wd_alert.planned_reason_hard", rss=rss, lim=self.pr_hard_mb)
+        else:
+            inside, left = self._in_window(datetime.datetime.now())
+            if not inside:
+                return
+            online = players.online_series_recent(self.cfg, hours=1).get("now", 0)
+            # ждём малого онлайна, но в последние 15 минут окна — перезагружаем как есть
+            if online > self.pr_max_online and left > 15:
+                return
+            reason = self._t("wd_alert.planned_reason_soft", rss=rss, days="%.1f" % up_days, online=online)
+        ok, info = common.try_action_lock(self.state, "watchdog", "restartvm")
+        if not ok:
+            return
+        logging.warning("watchdog: плановая перезагрузка VM — steam %d МБ, аптайм %.1f сут", rss, up_days)
+        with self.state.lock:
+            self.state.data["planned_restart_ts"] = time.time()
+            self.state.data["planned_restart_reason"] = reason
+        self.state.save()
+        self.alert(self._t("wd_alert.planned_restart", reason=reason))
+        ok, text = gamectl.restart_vm(self.cfg, reason="SigmaSteamBot planned restart")
+        if not ok:
+            self.alert(self._t("wd_alert.result_fail", msg=text))

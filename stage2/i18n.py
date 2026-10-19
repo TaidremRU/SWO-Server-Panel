@@ -245,6 +245,9 @@ L = {
         "wd_alert.login_retry": "⚠️ Автовход не удался — повтор через {sec} c.",
         "wd_alert.result_ok": "✅ {msg}",
         "wd_alert.result_fail": "🔴 {msg}",
+        "wd_alert.planned_restart": "🔁 Плановая перезагрузка VM: {reason}. Мир останавливается штатно (до 3 мин), затем перезагрузка.",
+        "wd_alert.planned_reason_hard": "Steam занял {rss} МБ (порог {lim} МБ)",
+        "wd_alert.planned_reason_soft": "Steam {rss} МБ, аптайм {days} сут, онлайн {online}",
     },
 
     "en": {
@@ -452,5 +455,8 @@ L = {
         "wd_alert.login_retry": "⚠️ Auto-login failed — retry in {sec}s.",
         "wd_alert.result_ok": "✅ {msg}",
         "wd_alert.result_fail": "🔴 {msg}",
+        "wd_alert.planned_restart": "🔁 Planned VM restart: {reason}. Stopping the world gracefully (up to 3 min), then rebooting.",
+        "wd_alert.planned_reason_hard": "Steam uses {rss} MB (limit {lim} MB)",
+        "wd_alert.planned_reason_soft": "Steam {rss} MB, uptime {days} d, online {online}",
     },
 }
