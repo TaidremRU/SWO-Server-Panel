@@ -32,6 +32,7 @@ MAX_LEN = 180          # длиннее — режем по словам на н
 MAX_QUEUE = 30
 ITEM_TTL = 600         # не отправленное за 10 мин (игра лежит, чат закрыт) — выбрасываем
 RETRY_SECONDS = 60
+WELCOME_NICK_WAIT = 900  # новичка игра дописывает в user_list.json не сразу (до ~7 мин) — ждём ник
 
 DEFAULTS = {
     "enabled": True,
@@ -89,7 +90,7 @@ class HostChat(threading.Thread):
         self._queue = collections.deque()   # {text, channel, src, ts}
         self.recent = collections.deque(maxlen=60)
         self._retry_at = 0.0
-        self._pending_welcome = {}          # uid -> (due_epoch, new)
+        self._pending_welcome = {}          # uid -> (due_epoch, new, enter_epoch)
         self._cmd_last = {}                 # nick -> epoch
         self._path = os.path.join(cfg.get("base_dir", "."), "hostchat_state.json")
         self._st = self._load()
@@ -207,11 +208,12 @@ class HostChat(threading.Thread):
             if kind == "register":
                 new_regs.add(uid)
             elif kind == "enter" and s["welcome"]["enabled"]:
-                due = time.time() + float(s["welcome"].get("delay_seconds") or 0)
-                self._pending_welcome[uid] = (due, uid in new_regs or self._pending_welcome.get(uid, (0, False))[1])
+                now = time.time()
+                due = now + float(s["welcome"].get("delay_seconds") or 0)
+                self._pending_welcome[uid] = (due, uid in new_regs or self._pending_welcome.get(uid, (0, False, 0))[1], now)
         for uid in new_regs:
             if uid in self._pending_welcome:
-                self._pending_welcome[uid] = (self._pending_welcome[uid][0], True)
+                self._pending_welcome[uid] = self._pending_welcome[uid][:1] + (True,) + self._pending_welcome[uid][2:]
         # команды в чате
         if s["commands"]["enabled"]:
             for n, ch in CHANNELS.items():
@@ -227,16 +229,19 @@ class HostChat(threading.Thread):
     def _welcome_due(self, world_dir):
         s = settings(self.cfg)
         now = time.time()
-        due = [u for u, (t, _n) in self._pending_welcome.items() if t <= now]
+        due = [u for u, (t, _n, _e) in self._pending_welcome.items() if t <= now]
         if not due:
             return
         per, _ = players.parse_analytics(os.path.join(world_dir, "analytics.txt"))
         names = players.load_user_list(world_dir)
         cool = float(s["welcome"].get("cooldown_hours") or 0) * 3600
         for uid in due:
-            _t, new = self._pending_welcome.pop(uid)
+            _t, new, entered = self._pending_welcome.pop(uid)
             nick = names.get(uid) or ""
             u = per.get(uid) or {}
+            if not nick and u.get("online") and now - entered < WELCOME_NICK_WAIT:
+                self._pending_welcome[uid] = (now + 30, new, entered)
+                continue
             if not nick or nick == s["host_nick"] or not u.get("online"):
                 continue
             last = float(self._st["welcomed"].get(str(uid)) or 0)
