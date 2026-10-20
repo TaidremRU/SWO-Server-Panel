@@ -60,6 +60,6 @@ def run_nav(args, timeout=260):
                 out = f.read()
         except OSError:
             pass
-        ok = ("итог = ingame" in out) or ("do_seq: итог = ingame" in out) or ("-> OK" in out)
+        ok = ("итог = ingame" in out) or ("-> OK" in out) or ("say: итог = OK" in out)
         logging.info("runner '%s' ok=%s\n%s", args, ok, out[-1800:])
         return ok, out

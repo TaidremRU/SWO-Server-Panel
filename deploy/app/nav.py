@@ -354,17 +354,20 @@ def do_say():
     if st != "ingame":
         say("say: итог = не в игре (%s)" % st)
         return False
+    # окно чата закрыто — открыть горячей клавишей «Чат (Enter)»: клик по кнопке чата игра
+    # иногда пропускает. Enter при открытом чате без фокуса в поле его закрывает, поэтому
+    # проверяем по скриншоту и пробуем дважды.
+    for _ in range(2):
+        if detect.chat_open(img):
+            break
+        say("say: чат закрыт — открываю (Enter)")
+        _force_focus(hwnd)
+        _raw_key("enter")
+        time.sleep(1.2)
+        img = shot("say_openchat", hwnd)
     if not detect.chat_open(img):
-        # окно чата закрыто или в поле ввода остался текст — открыть кнопкой чата из after_ingame
-        steps = [s for s in (CFG.get("login_flow") or {}).get("after_ingame") or [] if s.get("tag") == "openchat"]
-        if steps:
-            say("say: чат закрыт — открываю")
-            click_pct(hwnd, *_step_xy(steps[0]))
-            time.sleep(1.5)
-            img = shot("say_openchat", hwnd)
-        if not detect.chat_open(img):
-            say("say: итог = окно чата не открыто")
-            return False
+        say("say: итог = окно чата не открыто")
+        return False
     ch = req.get("channel")
     if ch and ch in cc["channels"]:
         click_pct(hwnd, *_step_xy(cc["channels"][ch]))

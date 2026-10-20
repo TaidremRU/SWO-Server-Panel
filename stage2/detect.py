@@ -88,8 +88,9 @@ _CHAT_BG = (34, 44, 54)  # фон окна чата
 
 
 def chat_open(img_or_path):
-    """Открыто ли окно чата внизу слева (в игре) с пустым полем ввода: низ списка каналов
-    и поле ввода залиты ровным фоном чата. Без него клик в «поле ввода» ушёл бы в мир."""
+    """Открыто ли окно чата внизу слева (в игре) с пустым полем ввода: пустой участок полосы
+    заголовка «Chat» и поле ввода залиты ровным фоном чата. Без него клик в «поле ввода» ушёл
+    бы в мир. Список каналов не годится — в нём бывают личные переписки хоста."""
     img = img_or_path if isinstance(img_or_path, Image.Image) else Image.open(img_or_path)
     img = img.convert("RGB")
     w, h = img.size
@@ -98,7 +99,7 @@ def chat_open(img_or_path):
     def B(l, t, r, b):
         return (int(l * sx), int(t * sy), int(r * sx), int(b * sy))
 
-    for box in (B(16, 681, 165, 717), B(177, 731, 458, 751)):
+    for box in (B(287, 516, 384, 531), B(177, 731, 458, 751)):
         if not _flat(img, box) or any(abs(a - b) > 6 for a, b in zip(_mean(img, box), _CHAT_BG)):
             return False
     return True
