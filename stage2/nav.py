@@ -362,6 +362,24 @@ def _run_menu_steps(hwnd, steps):
     return True
 
 
+def _launch_world(hwnd, flow, tries=3):
+    """Дождаться, пока закроется диалог «Локальные миры», -> состояние после него.
+
+    Клик «Запустить» вскоре после старта игры иногда не срабатывает — диалог так и
+    остаётся на экране. Тогда повторяем чекбоксы (ensure_check) и последний шаг
+    menu_steps («Запустить»). Не вышли за ``tries`` попыток -> 'worlds'."""
+    steps = flow.get("menu_steps", [])
+    relaunch = [s for s in steps[:-1] if s.get("action") == "ensure_check"] + steps[-1:]
+    attempt = 0
+    while True:
+        st = _wait_state(hwnd, ("menu", "login", "loading", "ingame"), 30, "seq_worlds")
+        if st != "worlds" or attempt >= tries or not relaunch:
+            return st
+        attempt += 1
+        say("do_seq: диалог миров не закрылся — снова «Запустить» (попытка %d/%d)" % (attempt, tries))
+        _run_menu_steps(hwnd, relaunch)
+
+
 def do_seq(name="login"):
     """Приводит игру в состояние 'ingame'. Устойчива к точке входа: menu / loading / login / ingame."""
     flow = CFG.get("login_flow")
@@ -381,7 +399,7 @@ def do_seq(name="login"):
     say("do_seq: старт, состояние = %s" % st)
 
     if st == "unknown":
-        st = _wait_state(hwnd, ("menu", "login", "loading", "ingame"),
+        st = _wait_state(hwnd, ("menu", "worlds", "login", "loading", "ingame"),
                          flow.get("await_menu_timeout", 60), "seq00_wait")
         say("do_seq: после ожидания = %s" % st)
 
@@ -391,7 +409,13 @@ def do_seq(name="login"):
 
     if st == "menu":
         _run_menu_steps(hwnd, flow.get("menu_steps", []))
-        st = "loading"
+        st = "worlds"
+
+    if st == "worlds":
+        st = _launch_world(hwnd, flow)
+        say("do_seq: после диалога миров -> %s" % st)
+        if st not in ("login", "ingame", "worlds"):
+            st = "loading"
 
     if st in ("loading", "menu"):
         st = _wait_state(hwnd, ("login", "ingame"), flow.get("await_login_timeout", 120), "seq_awaitlogin")
