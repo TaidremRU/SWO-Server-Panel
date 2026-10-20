@@ -78,6 +78,13 @@ def main():
         wd = Watchdog(cfg, state, alert=bot.push_alert)
         bot.wd = wd
         wd.start()
+        try:
+            from hostchat import HostChat
+            hc = HostChat(cfg, state)
+            hc.start()
+            bot.hostchat = hc
+        except Exception:  # noqa: BLE001
+            logging.exception("supervisor: hostchat не запустился (продолжаю без него)")
 
         if (cfg.get("webui", {}) or {}).get("enabled", True):
             try:

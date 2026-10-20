@@ -34,12 +34,12 @@ import serverlist
 import sysinfo
 
 # команды и callback-действия, разрешённые роли moderator
-MOD_CMDS = {"start", "help", "menu", "status", "shot", "restartgame", "login", "lang"}
+MOD_CMDS = {"start", "help", "menu", "status", "shot", "restartgame", "login", "lang", "say"}
 MOD_ACTS = {"status", "shot", "game_restart", "login", "lang", "lang_ru", "lang_en"}
 
 # что уходит в аудит главному админу — только действия, меняющие состояние
 # (не /status, /shot, /lang, не открытие диалогов подтверждения и не отказы)
-AUDIT_CMDS = {"startgame", "stopgame", "restartgame", "restartsteam", "login", "watchdog", "webui"}
+AUDIT_CMDS = {"startgame", "stopgame", "restartgame", "restartsteam", "login", "watchdog", "webui", "say"}
 AUDIT_ACTS = {"game_start", "game_stop", "game_restart", "steam_restart", "login",
               "wd_toggle", "vm_yes", "bot_stop_yes"}
 
@@ -93,6 +93,7 @@ class Bot:
         self.state = state
         self.wd = watchdog_ref
         self.web = None  # проставляется супервизором после старта веб-панели (см. supervisor.py)
+        self.hostchat = None  # тоже супервизором: хост пишет в игровой чат (hostchat.py)
         tg = cfg["telegram"]
         self._who = {}  # uid -> отображаемое имя (для аудита)
         self.apply_roles(tg)  # _admins / _mods / allowed / _super_admin / _default_lang / alerts_enabled
@@ -368,6 +369,16 @@ class Bot:
                 self.wd.set_enabled(arg == "on")
             st = i18n.t(lang, "wd.on") if (self.wd and self.wd.enabled) else i18n.t(lang, "wd.off")
             self.tg.send_message(chat, i18n.t(lang, "wd.state", st=st), self._menu(lang, role))
+        elif cmd == "say":
+            body = text.split(None, 1)[1].strip() if len(text.split(None, 1)) > 1 else ""
+            if not body:
+                self.tg.send_message(chat, i18n.t(lang, "say.usage"))
+            elif not self.hostchat:
+                self.tg.send_message(chat, i18n.t(lang, "say.fail", why="hostchat off"))
+            else:
+                ok, res = self.hostchat.say(body, src="telegram:%s" % (self._who.get(uid) or uid))
+                self.tg.send_message(chat, i18n.t(lang, "say.queued", n=res) if ok
+                                     else i18n.t(lang, "say.fail", why=res))
         elif cmd == "lang":
             if arg in i18n.SUPPORTED:
                 self._set_lang_and_ack(chat, uid, arg)

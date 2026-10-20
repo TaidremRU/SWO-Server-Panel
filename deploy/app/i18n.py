@@ -207,6 +207,7 @@ L = {
             "/restartvm — перезагрузка VM (с подтверждением)\n"
             "/watchdog on|off — авто-поддержание игры\n"
             "/webui [reset] — адрес веб-панели / сброс её пароля на admin/admin\n"
+            "/say текст — хост скажет это в общий чат игры\n"
             "/lang ru|en — язык интерфейса\n"
             "/stopbot — остановить сам скрипт (с подтверждением; запуск обратно — только с VM)\n\n"
             "Ниже — кнопки для того же самого."
@@ -217,6 +218,7 @@ L = {
             "/shot — скриншот экрана\n"
             "/restartgame — перезапустить игру и войти в мир\n"
             "/login — пройти вход в игру\n"
+            "/say текст — хост скажет это в общий чат игры\n"
             "/lang ru|en — язык интерфейса\n\n"
             "Ниже — кнопки для того же самого."
         ),
@@ -248,6 +250,18 @@ L = {
         "wd_alert.planned_restart": "🔁 Плановая перезагрузка VM: {reason}. Игрокам показан отсчёт 5 мин, мир останавливается штатно, затем перезагрузка.",
         "wd_alert.planned_reason_hard": "Steam занял {rss} МБ (порог {lim} МБ)",
         "wd_alert.planned_reason_soft": "Steam {rss} МБ, аптайм {days} сут, онлайн {online}",
+        # --- хост в игровом чате (hostchat): /say и ответы на !команды игроков ---
+        "say.usage": "Напиши текст после команды: /say Всем привет!",
+        "say.queued": "💬 В очереди хоста: {n} стр. Уйдёт в чат в течение минуты.",
+        "say.fail": "🔴 Не поставлено в очередь: {why}",
+        "hostchat.help": "Команды: {cmds}",
+        "hostchat.online": "Сейчас на сервере: {n}",
+        "hostchat.time": "Время сервера {now}, мир работает {up}",
+        "hostchat.hm": "{h} ч {m} мин",
+        "hostchat.top": "Топ рейтинга: {list}",
+        "hostchat.top_none": "Рейтинг пока пуст",
+        "hostchat.restart": "Плановая перезагрузка — ночью в окне {window}, когда понадобится; за 5 минут будет отсчёт",
+        "hostchat.restart_off": "Плановых перезагрузок нет",
         "wd_alert.unlisted_restart": "🔁 <b>{name}</b> нет в списке серверов Steam {n} проверок подряд — штатно перезапускаю игру (игрокам отсчёт 60 с).",
     },
 
@@ -418,6 +432,7 @@ L = {
             "/restartvm — reboot the VM (with confirmation)\n"
             "/watchdog on|off — auto-keep the game up\n"
             "/webui [reset] — web panel URL / reset its password to admin/admin\n"
+            "/say text — the host says it in the game's world chat\n"
             "/lang ru|en — interface language\n"
             "/stopbot — stop the script itself (with confirmation; restart only from the VM)\n\n"
             "The buttons below do the same."
@@ -428,6 +443,7 @@ L = {
             "/shot — screen screenshot\n"
             "/restartgame — restart the game and log into the world\n"
             "/login — run the in-game login\n"
+            "/say text — the host says it in the game's world chat\n"
             "/lang ru|en — interface language\n\n"
             "The buttons below do the same."
         ),
@@ -459,6 +475,18 @@ L = {
         "wd_alert.planned_restart": "🔁 Planned VM restart: {reason}. Players see a 5-minute countdown, the world stops gracefully, then the VM reboots.",
         "wd_alert.planned_reason_hard": "Steam uses {rss} MB (limit {lim} MB)",
         "wd_alert.planned_reason_soft": "Steam {rss} MB, uptime {days} d, online {online}",
+        # --- host in game chat (hostchat): /say and replies to player !commands ---
+        "say.usage": "Put the text after the command: /say Hello everyone!",
+        "say.queued": "💬 Queued for the host: {n} line(s). Goes to chat within a minute.",
+        "say.fail": "🔴 Not queued: {why}",
+        "hostchat.help": "Commands: {cmds}",
+        "hostchat.online": "Players online: {n}",
+        "hostchat.time": "Server time {now}, world up for {up}",
+        "hostchat.hm": "{h} h {m} min",
+        "hostchat.top": "Rating top: {list}",
+        "hostchat.top_none": "The rating is empty so far",
+        "hostchat.restart": "Planned restart — at night within {window} when needed; a 5-minute countdown comes first",
+        "hostchat.restart_off": "No planned restarts",
         "wd_alert.unlisted_restart": "🔁 <b>{name}</b> missing from the Steam server list for {n} checks in a row — restarting the game gracefully (60 s countdown for players).",
     },
 }

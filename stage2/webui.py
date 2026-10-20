@@ -42,6 +42,7 @@ import activity
 import authguard
 import common
 import gamectl
+import hostchat
 import i18n
 import metrics
 import players
@@ -920,7 +921,7 @@ class WebUI:
     # viewer — просмотр; moderator — + как в Telegram (скриншот, перезапуск игры,
     # вход) и бан/разбан, нарушения, твинки; admin — всё. Не указанный POST —
     # только админу, не указанный GET — всем вошедшим.
-    _MOD_ROUTES = {"shot", "suspicious", "twinks"}
+    _MOD_ROUTES = {"shot", "suspicious", "twinks", "host-say"}
     _MOD_OPS = {"restartgame", "login"}
     _MOD_MODERATE = {"ban", "unban"}
     _ADMIN_ROUTES = {"audit", "log", "settings", "https-cert", "roles", "login-flow", "nav-shots", "nav-shot", "admin-tools",
@@ -1619,6 +1620,80 @@ class WebUI:
             logging.exception("webui: server_chat")
             d = {"ok": False, "error": str(e)}
         return self._json(h, d, 200 if d.get("ok") else 404)
+
+    # ---------------------------------------------------------------- hostchat
+    def _api_host_chat(self, h, method, q, sess):
+        """GET — настройки «хоста в чате», очередь и недавно отправленное; POST {hostchat:{...}} —
+        сохранить настройки (админ)."""
+        hc = getattr(self.bot, "hostchat", None) if self.bot else None
+        if method == "GET":
+            return self._json(h, {"ok": True, "running": hc is not None,
+                                  "settings": hostchat.settings(self.cfg),
+                                  "channels": list(hostchat.CHANNELS.values()),
+                                  **(hc.status() if hc else {"queue": [], "recent": []})})
+        b = (self._body(h) or {}).get("hostchat")
+        if not isinstance(b, dict):
+            return self._json(h, {"error": "invalid", "detail": "hostchat: ожидается объект"}, 400)
+        cur = hostchat.settings(self.cfg)
+        try:
+            new = {
+                "enabled": bool(b.get("enabled", cur["enabled"])),
+                "channel": b.get("channel") if b.get("channel") in hostchat.CHANNELS.values() else cur["channel"],
+                "lang": b.get("lang") if b.get("lang") in i18n.SUPPORTED else cur["lang"],
+                "host_nick": str(b.get("host_nick", cur["host_nick"])).strip()[:40],
+                "min_online": max(0, int(b.get("min_online", cur["min_online"]))),
+                "announcements": [],
+                "welcome": {"enabled": bool((b.get("welcome") or {}).get("enabled")),
+                            "text": str((b.get("welcome") or {}).get("text") or "")[:500],
+                            "text_new": str((b.get("welcome") or {}).get("text_new") or "")[:500],
+                            "delay_seconds": max(0, int((b.get("welcome") or {}).get("delay_seconds") or 0)),
+                            "cooldown_hours": max(0.0, float((b.get("welcome") or {}).get("cooldown_hours") or 0))},
+                "commands": {"enabled": bool((b.get("commands") or {}).get("enabled")),
+                             "prefix": (str((b.get("commands") or {}).get("prefix") or "!").strip() or "!")[:3],
+                             "cooldown_seconds": max(0, int((b.get("commands") or {}).get("cooldown_seconds") or 0)),
+                             "custom": {}},
+            }
+            for a in (b.get("announcements") or [])[:50]:
+                text = str(a.get("text") or "").strip()[:500]
+                if not text:
+                    continue
+                new["announcements"].append({
+                    "id": str(a.get("id") or hostchat.new_id())[:16], "text": text,
+                    "every_minutes": max(0, int(a.get("every_minutes") or 0)),
+                    "at": str(a.get("at") or "").strip()[:100],
+                    "channel": a.get("channel") if a.get("channel") in hostchat.CHANNELS.values() else "",
+                    "enabled": bool(a.get("enabled", True))})
+            for k, v in list(((b.get("commands") or {}).get("custom") or {}).items())[:30]:
+                k = str(k).strip().lstrip("!").lower()[:20]
+                if k and str(v).strip():
+                    new["commands"]["custom"][k] = str(v).strip()[:500]
+        except (TypeError, ValueError) as e:
+            return self._json(h, {"error": "invalid", "detail": str(e)}, 400)
+        self.cfg["hostchat"] = new
+        try:
+            common.save_config(self.cfg)
+        except Exception as e:  # noqa: BLE001
+            logging.exception("webui: hostchat save_config")
+            return self._json(h, {"error": "save_failed", "detail": str(e)}, 500)
+        self.audit(_cip(h), sess["user"], "Хост в чате: настройки сохранены (%d объявл., приветствие %s, команды %s)"
+                   % (len(new["announcements"]), "вкл" if new["welcome"]["enabled"] else "выкл",
+                      "вкл" if new["commands"]["enabled"] else "выкл"))
+        return self._json(h, {"ok": True, "settings": hostchat.settings(self.cfg)})
+
+    def _api_host_say(self, h, method, q, sess):
+        """POST {text, channel} — хост скажет это в игровой чат (модератор и выше)."""
+        if method != "POST":
+            return self._json(h, {"error": "method"}, 405)
+        hc = getattr(self.bot, "hostchat", None) if self.bot else None
+        if not hc:
+            return self._json(h, {"error": "hostchat_off"}, 503)
+        b = self._body(h) or {}
+        text = str(b.get("text") or "").strip()[:1000]
+        ok, res = hc.say(text, b.get("channel") or None, src="panel:%s" % sess["user"])
+        if not ok:
+            return self._json(h, {"error": res}, 400)
+        self.audit(_cip(h), sess["user"], "Хост в чате [%s]: %s" % (b.get("channel") or "-", text[:200]))
+        return self._json(h, {"ok": True, "lines": res})
 
     def _api_stats(self, h, method, q, sess):
         now = time.time()
@@ -3059,7 +3134,17 @@ var T = {
   pf_title:"Поиск предмета у игроков", pf_ph:"id или имя предмета", pf_go:"искать",
   pf_wait:"сканирую инвентари игроков…", pf_none:"ни у кого нет", pf_players:"игроков",
   pf_stash:"склад", pf_carry:"при себе", pf_total:"всего", pf_matched:"совпадения по имени",
-  sc_server:"Чат сервера", sc_events:"События", sc_private:"Приваты", sc_all:"все каналы", sc_planets:"Комментарии к планетам",
+  sc_server:"Чат сервера", sc_events:"События", sc_private:"Приваты", sc_all:"все каналы", sc_planets:"Комментарии к планетам", sc_host:"Хост в чате",
+  hc_say:"Сказать в мир", hc_send:"Отправить", hc_say_ph:"Текст от имени хоста. Каждая строка — отдельное сообщение.",
+  hc_queued:"В очереди", hc_note:"Сообщения печатает клиент хоста (ник персонажа хоста, а не «Server»). Не чаще одной строки в 2 с — иначе антиспам игры замьютит хоста на 10 мин.",
+  hc_queue:"Очередь", hc_recent:"Отправлено", hc_none:"пусто", hc_expired:"не отправлено (игра/чат недоступны)", hc_off:"модуль не запущен — перезапусти задачу",
+  hc_settings:"Настройки", hc_enabled:"Включено", hc_channel:"Канал по умолчанию", hc_lang:"Язык ответов в World", hc_nick:"Ник хоста в игре",
+  hc_minonline:"Объявления — при онлайне от", hc_ann:"Объявления (MOTD)", hc_ann_text:"Текст", hc_ann_every:"Каждые, мин", hc_ann_at:"В время (ЧЧ:ММ, через запятую)",
+  hc_ann_add:"+ объявление", hc_welcome:"Приветствие при входе", hc_w_text:"Текст ({nick} — ник игрока)", hc_w_new:"Новичку (первый вход; пусто — как всем)",
+  hc_w_delay:"Задержка после входа, с", hc_w_cool:"Не чаще, ч на игрока", hc_cmds:"Команды игроков в чате",
+  hc_cmds_note:"Встроенные: help, online, time, top, restart (и по-русски: помощь, онлайн, время, топ, рестарт). Ответ — в тот же канал.",
+  hc_prefix:"Префикс", hc_cool:"Пауза на игрока, с", hc_custom:"Свои команды", hc_custom_add:"+ команда", hc_cmd_name:"команда", hc_cmd_text:"ответ",
+  hc_save:"Сохранить", hc_saved:"Сохранено", hc_del:"удалить", hc_ch_default:"по умолчанию",
   pc_all:"все планеты", pc_total:"сообщений", pc_none:"комментариев нет", pc_deleted:"удалено", pc_del:"удалить сообщение",
   pc_del_q:"Удалить это сообщение?", pc_del_all:"все от автора", pc_del_all_t:"удалить все комментарии этого игрока на всех планетах",
   pc_del_all_q:"Удалить ВСЕ комментарии игрока", pc_note:"Комментарии игроков к планетам (панель игроков, вкладка «Космос»). Удаление — модератор и выше, пишется в аудит вместе с текстом.",
@@ -3336,7 +3421,17 @@ var T = {
   pf_title:"Find an item on players", pf_ph:"item id or name", pf_go:"search",
   pf_wait:"scanning player inventories…", pf_none:"nobody has it", pf_players:"players",
   pf_stash:"stash", pf_carry:"carried", pf_total:"total", pf_matched:"name matches",
-  sc_server:"Server chat", sc_events:"Events", sc_private:"DMs", sc_all:"all channels", sc_planets:"Planet comments",
+  sc_server:"Server chat", sc_events:"Events", sc_private:"DMs", sc_all:"all channels", sc_planets:"Planet comments", sc_host:"Host in chat",
+  hc_say:"Say to the world", hc_send:"Send", hc_say_ph:"Text from the host. Each line is a separate message.",
+  hc_queued:"Queued", hc_note:"Messages are typed by the host client (host character's nick, not “Server”). At most one line per 2 s — otherwise the game's anti-spam mutes the host for 10 min.",
+  hc_queue:"Queue", hc_recent:"Sent", hc_none:"empty", hc_expired:"not sent (game/chat unavailable)", hc_off:"module not running — restart the task",
+  hc_settings:"Settings", hc_enabled:"Enabled", hc_channel:"Default channel", hc_lang:"Reply language in World", hc_nick:"Host nick in game",
+  hc_minonline:"Announcements — when online ≥", hc_ann:"Announcements (MOTD)", hc_ann_text:"Text", hc_ann_every:"Every, min", hc_ann_at:"At time (HH:MM, comma-separated)",
+  hc_ann_add:"+ announcement", hc_welcome:"Welcome on join", hc_w_text:"Text ({nick} — player's nick)", hc_w_new:"For newcomers (first join; empty — same as everyone)",
+  hc_w_delay:"Delay after join, s", hc_w_cool:"At most every, h per player", hc_cmds:"Player commands in chat",
+  hc_cmds_note:"Built-in: help, online, time, top, restart (Russian aliases too). The reply goes to the same channel.",
+  hc_prefix:"Prefix", hc_cool:"Per-player pause, s", hc_custom:"Custom commands", hc_custom_add:"+ command", hc_cmd_name:"command", hc_cmd_text:"reply",
+  hc_save:"Save", hc_saved:"Saved", hc_del:"delete", hc_ch_default:"default",
   pc_all:"all planets", pc_total:"messages", pc_none:"no comments", pc_deleted:"deleted", pc_del:"delete message",
   pc_del_q:"Delete this message?", pc_del_all:"all by author", pc_del_all_t:"delete all comments by this player on all planets",
   pc_del_all_q:"Delete ALL comments by player", pc_note:"Player comments on planets (player panel, Space tab). Deleting — moderator and above, logged to audit with the text.",
@@ -6747,7 +6842,7 @@ var chTimer=null;
 function tabChat(v){
   var sub=localStorage.getItem("sw_chatsub")||"server";
   var bar=el("nav",{style:"padding:0;border:0;background:transparent;margin-bottom:10px"},
-    [["server","sc_server"],["events","sc_events"],["private","sc_private"],["planets","sc_planets"]].map(function(x){
+    [["server","sc_server"],["events","sc_events"],["private","sc_private"],["planets","sc_planets"],["host","sc_host"]].map(function(x){
       return el("button",{class:sub===x[0]?"active":"",onclick:function(){ localStorage.setItem("sw_chatsub",x[0]); render(); }},[t(x[1])]);
     }));
   var body=el("div",{id:"chbody"},[]);
@@ -6756,6 +6851,7 @@ function tabChat(v){
   if(sub==="server") chServer(body);
   else if(sub==="events") chEvents(body);
   else if(sub==="planets") chPlanets(body);
+  else if(sub==="host") chHost(body);
   else chPrivate(body);
 }
 // комментарии к планетам из панели игроков: лента + удаление (модератор и выше)
@@ -6793,6 +6889,88 @@ function chPlanets(body){
   psel.onchange=pull; qq.oninput=function(){ clearTimeout(qq._t); qq._t=setTimeout(pull,400); };
   pull();
   chTimer=setInterval(function(){ if(!document.hidden && S.tab==="chat") pull(); },15000);
+}
+// «хост в чате»: сказать в мир, очередь/отправленное, MOTD, приветствие, !команды
+function chHost(body){
+  body.innerHTML="";
+  var note=el("div",{class:"small"}), qbox=el("div",{}), cfgbox=el("div",{}), chans=["World","English","Russian"];
+  function chSel(v, withDefault){ var s=el("select",{},(withDefault?[["",t("hc_ch_default")]]:[]).concat(chans.map(function(c){return [c,c];}))
+    .map(function(o){ return el("option",{value:o[0]},[o[1]]); })); s.value=v||""; if(!withDefault&&!v) s.value="World"; return s; }
+  var txt=el("textarea",{placeholder:t("hc_say_ph"),style:"min-height:60px"}), sch=chSel("",true);
+  var canSay=S.role!=="viewer", isAdmin=S.role==="admin"||S.role==="gm";
+  body.appendChild(el("div",{class:"card",style:"margin-bottom:12px"},[el("h3",{},[t("hc_say")]),
+    el("div",{class:"muted small",style:"margin-bottom:6px"},[t("hc_note")]), txt,
+    el("div",{class:"row",style:"margin-top:6px"},[sch, canSay? el("button",{onclick:send},[t("hc_send")]) : null, note])]));
+  body.appendChild(el("div",{class:"card",style:"margin-bottom:12px"},[qbox]));
+  body.appendChild(cfgbox);
+  function send(){ var v=txt.value.trim(); if(!v) return;
+    api("/api/host-say",{body:{text:v,channel:sch.value}}).then(function(d){ note.className="msg ok small"; note.textContent=t("hc_queued")+": "+d.lines; txt.value=""; pull(); })
+      .catch(function(e){ note.className="msg err small"; note.textContent=(e&&(e.detail||e.error))||t("err_net"); }); }
+  function line(it){ var d=new Date((it.sent||it.ts)*1000);
+    return el("div",{class:"mono small",style:"padding:2px 0"},[el("span",{class:"lg-t"},[d.toLocaleTimeString()+" "]),
+      el("span",{class:"chip"+(it.ok===false?" warn":"")},[it.channel]), " ", el("span",{class:"muted"},[it.src+" "]), it.text,
+      it.ok===false? el("span",{class:"muted"},[" — "+t("hc_expired")]) : null]); }
+  function pull(){ api("/api/host-chat").then(function(j){
+      qbox.innerHTML="";
+      if(!j.running) qbox.appendChild(el("div",{class:"msg err"},[t("hc_off")]));
+      qbox.appendChild(el("h3",{},[t("hc_queue")+" · "+j.queue.length]));
+      if(!j.queue.length) qbox.appendChild(el("div",{class:"muted small"},[t("hc_none")]));
+      j.queue.forEach(function(it){ qbox.appendChild(line(it)); });
+      qbox.appendChild(el("h3",{style:"margin-top:10px"},[t("hc_recent")]));
+      if(!j.recent.length) qbox.appendChild(el("div",{class:"muted small"},[t("hc_none")]));
+      j.recent.forEach(function(it){ qbox.appendChild(line(it)); });
+      if(!cfgbox.firstChild && isAdmin) form(j.settings);
+    }).catch(function(){}); }
+  function form(st){
+    var msg=el("div",{class:"small"}), anns=el("div",{}), cust=el("div",{});
+    var en=el("input",{type:"checkbox"}); en.checked=!!st.enabled;
+    var ch=chSel(st.channel), lg=el("select",{},[el("option",{value:"ru"},["ru"]),el("option",{value:"en"},["en"])]); lg.value=st.lang||"ru";
+    var nick=el("input",{value:st.host_nick||"",style:"width:140px"}), mo=el("input",{type:"number",min:"0",value:st.min_online,style:"width:70px"});
+    function annRow(a){ a=a||{enabled:true};
+      var tx=el("textarea",{style:"min-height:44px"}); tx.value=a.text||"";
+      var ev=el("input",{type:"number",min:"0",value:a.every_minutes||0,style:"width:80px"}), at=el("input",{value:a.at||"",placeholder:"20:00, 23:30",style:"width:150px"});
+      var c=chSel(a.channel,true), on=el("input",{type:"checkbox"}); on.checked=a.enabled!==false;
+      var row=el("div",{style:"padding:8px 0;border-bottom:1px solid var(--line)"},[tx, el("div",{class:"row",style:"margin-top:4px"},[
+        el("label",{class:"small"},[on," "+t("hc_enabled")]), el("label",{class:"small"},[t("hc_ann_every")+" ",ev]),
+        el("label",{class:"small"},[t("hc_ann_at")+" ",at]), c,
+        el("button",{class:"small danger",onclick:function(){ row.remove(); }},[t("hc_del")])])]);
+      row._get=function(){ return {id:a.id,text:tx.value,every_minutes:+ev.value||0,at:at.value,channel:c.value,enabled:on.checked}; };
+      anns.appendChild(row); }
+    function custRow(k,v){ var kn=el("input",{value:k||"",placeholder:t("hc_cmd_name"),style:"width:120px"}), vv=el("input",{value:v||"",placeholder:t("hc_cmd_text"),style:"flex:1;min-width:200px"});
+      var row=el("div",{class:"row",style:"margin-bottom:4px"},[kn,vv,el("button",{class:"small danger",onclick:function(){ row.remove(); }},[t("hc_del")])]);
+      row._get=function(){ return [kn.value,vv.value]; }; cust.appendChild(row); }
+    (st.announcements||[]).forEach(annRow);
+    Object.keys((st.commands||{}).custom||{}).forEach(function(k){ custRow(k, st.commands.custom[k]); });
+    var w=st.welcome||{}, c=st.commands||{};
+    var wen=el("input",{type:"checkbox"}); wen.checked=!!w.enabled;
+    var wtx=el("textarea",{style:"min-height:44px"}); wtx.value=w.text||"";
+    var wnew=el("textarea",{style:"min-height:44px"}); wnew.value=w.text_new||"";
+    var wdl=el("input",{type:"number",min:"0",value:w.delay_seconds||0,style:"width:80px"}), wcl=el("input",{type:"number",min:"0",step:"0.5",value:w.cooldown_hours||0,style:"width:80px"});
+    var cen=el("input",{type:"checkbox"}); cen.checked=!!c.enabled;
+    var cpre=el("input",{value:c.prefix||"!",style:"width:50px"}), ccl=el("input",{type:"number",min:"0",value:c.cooldown_seconds||0,style:"width:80px"});
+    function save(){
+      var custom={}; Array.prototype.forEach.call(cust.children,function(r){ var kv=r._get(); if(kv[0].trim()) custom[kv[0].trim()]=kv[1]; });
+      var payload={enabled:en.checked,channel:ch.value,lang:lg.value,host_nick:nick.value,min_online:+mo.value||0,
+        announcements:Array.prototype.map.call(anns.children,function(r){ return r._get(); }),
+        welcome:{enabled:wen.checked,text:wtx.value,text_new:wnew.value,delay_seconds:+wdl.value||0,cooldown_hours:+wcl.value||0},
+        commands:{enabled:cen.checked,prefix:cpre.value,cooldown_seconds:+ccl.value||0,custom:custom}};
+      api("/api/host-chat",{body:{hostchat:payload}}).then(function(d){ msg.className="msg ok small"; msg.textContent=t("hc_saved");
+          cfgbox.innerHTML=""; form(d.settings); })
+        .catch(function(e){ msg.className="msg err small"; msg.textContent=(e&&(e.detail||e.error))||t("err_net"); }); }
+    cfgbox.appendChild(el("div",{class:"card"},[el("h3",{},[t("hc_settings")]),
+      el("div",{class:"row"},[el("label",{class:"small"},[en," "+t("hc_enabled")]), el("label",{class:"small"},[t("hc_channel")+" ",ch]),
+        el("label",{class:"small"},[t("hc_lang")+" ",lg]), el("label",{class:"small"},[t("hc_nick")+" ",nick]), el("label",{class:"small"},[t("hc_minonline")+" ",mo])]),
+      el("h3",{style:"margin-top:14px"},[t("hc_ann")]), anns, el("button",{class:"small",style:"margin-top:6px",onclick:function(){ annRow(); }},[t("hc_ann_add")]),
+      el("h3",{style:"margin-top:14px"},[t("hc_welcome")]), el("label",{class:"small"},[wen," "+t("hc_enabled")]),
+      el("div",{class:"small muted",style:"margin-top:6px"},[t("hc_w_text")]), wtx, el("div",{class:"small muted",style:"margin-top:6px"},[t("hc_w_new")]), wnew,
+      el("div",{class:"row",style:"margin-top:4px"},[el("label",{class:"small"},[t("hc_w_delay")+" ",wdl]), el("label",{class:"small"},[t("hc_w_cool")+" ",wcl])]),
+      el("h3",{style:"margin-top:14px"},[t("hc_cmds")]), el("div",{class:"muted small",style:"margin-bottom:6px"},[t("hc_cmds_note")]),
+      el("div",{class:"row"},[el("label",{class:"small"},[cen," "+t("hc_enabled")]), el("label",{class:"small"},[t("hc_prefix")+" ",cpre]), el("label",{class:"small"},[t("hc_cool")+" ",ccl])]),
+      el("div",{class:"small muted",style:"margin:8px 0 4px"},[t("hc_custom")]), cust, el("button",{class:"small",onclick:function(){ custRow(); }},[t("hc_custom_add")]),
+      el("div",{class:"row",style:"margin-top:14px"},[el("button",{onclick:save},[t("hc_save")]), msg])]));
+  }
+  pull();
+  chTimer=setInterval(function(){ if(!document.hidden && S.tab==="chat") pull(); },10000);
 }
 function chMsgLine(m){
   return el("div",{class:"mono small"},[

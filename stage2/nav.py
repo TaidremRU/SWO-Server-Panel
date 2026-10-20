@@ -285,6 +285,109 @@ def do_key(name, tag="afterkey"):
     return shot(tag, hwnd)
 
 
+# ---------- сообщения в игровой чат от хоста ----------
+# Серверного «say» в игре нет — пишем из клиента хоста: клик в поле ввода чата, текст, Enter.
+# pydirectinput печатает только латиницу (скан-коды), поэтому текст идёт через SendInput
+# с KEYEVENTF_UNICODE. Антиспам игры (ControlChatMsg): 3 сообщения за 1.5 с -> «Autoban» и
+# мут на 600 с, поэтому между строками не меньше chat.min_interval_seconds.
+
+import ctypes  # noqa: E402
+from ctypes import wintypes  # noqa: E402
+
+SAY_FILE = os.path.join(CFG["base_dir"], "nav_say.json")
+_INPUT_KEYBOARD, _KEYEVENTF_KEYUP, _KEYEVENTF_UNICODE = 1, 0x2, 0x4
+
+
+class _KEYBDINPUT(ctypes.Structure):
+    _fields_ = [("wVk", wintypes.WORD), ("wScan", wintypes.WORD), ("dwFlags", wintypes.DWORD),
+                ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
+
+
+class _MOUSEINPUT(ctypes.Structure):
+    _fields_ = [("dx", wintypes.LONG), ("dy", wintypes.LONG), ("mouseData", wintypes.DWORD),
+                ("dwFlags", wintypes.DWORD), ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
+
+
+class _INPUTUNION(ctypes.Union):
+    _fields_ = [("ki", _KEYBDINPUT), ("mi", _MOUSEINPUT)]
+
+
+class _INPUT(ctypes.Structure):
+    _fields_ = [("type", wintypes.DWORD), ("u", _INPUTUNION)]
+
+
+def _type_unicode(text, interval=0.02):
+    """Напечатать произвольный текст (кириллица и т.п.) в окно с фокусом."""
+    data = text.encode("utf-16-le")
+    for i in range(0, len(data), 2):
+        unit = int.from_bytes(data[i:i + 2], "little")  # суррогатные пары уходят двумя единицами
+        for flags in (_KEYEVENTF_UNICODE, _KEYEVENTF_UNICODE | _KEYEVENTF_KEYUP):
+            inp = _INPUT(type=_INPUT_KEYBOARD, u=_INPUTUNION(ki=_KEYBDINPUT(0, unit, flags, 0, 0)))
+            ctypes.windll.user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(inp))
+        time.sleep(interval)
+
+
+def _chat_cfg():
+    c = dict(CFG.get("chat_ui") or {})
+    c.setdefault("input", {"xp": 30.8, "yp": 96.4})            # поле ввода внизу окна чата
+    c.setdefault("channels", {"World": {"xp": 5.8, "yp": 71.0},  # список каналов слева
+                              "English": {"xp": 5.8, "yp": 73.7},
+                              "Russian": {"xp": 5.8, "yp": 76.3}})
+    c.setdefault("min_interval_seconds", 2.0)
+    return c
+
+
+def do_say():
+    """Отправить строки из nav_say.json ({"lines": [...], "channel": "World"|...}) в чат.
+    -> печатает «say: итог = OK (N)» или причину отказа."""
+    with open(SAY_FILE, encoding="utf-8") as f:
+        req = json.load(f)
+    lines = [str(s).strip() for s in req.get("lines") or [] if str(s).strip()]
+    if not lines:
+        say("say: итог = пусто")
+        return False
+    cc = _chat_cfg()
+    hwnd = _hwnd()
+    _force_focus(hwnd)
+    img = shot("say_pre", hwnd)
+    st = detect.game_state(img)
+    if st != "ingame":
+        say("say: итог = не в игре (%s)" % st)
+        return False
+    if not detect.chat_open(img):
+        # окно чата закрыто или в поле ввода остался текст — открыть кнопкой чата из after_ingame
+        steps = [s for s in (CFG.get("login_flow") or {}).get("after_ingame") or [] if s.get("tag") == "openchat"]
+        if steps:
+            say("say: чат закрыт — открываю")
+            click_pct(hwnd, *_step_xy(steps[0]))
+            time.sleep(1.5)
+            img = shot("say_openchat", hwnd)
+        if not detect.chat_open(img):
+            say("say: итог = окно чата не открыто")
+            return False
+    ch = req.get("channel")
+    if ch and ch in cc["channels"]:
+        click_pct(hwnd, *_step_xy(cc["channels"][ch]))
+        time.sleep(0.5)
+    ixp, iyp = _step_xy(cc["input"])
+    sent = 0
+    for i, text in enumerate(lines):
+        if i:
+            time.sleep(float(cc["min_interval_seconds"]))
+        _force_focus(hwnd)
+        click_pct(hwnd, ixp, iyp)
+        time.sleep(0.3)
+        _type_unicode(text)
+        time.sleep(0.2)
+        _raw_key("enter")
+        sent += 1
+        say("say: -> %s" % text)
+    time.sleep(0.8)
+    shot("say_post", hwnd)
+    say("say: итог = OK (%d)" % sent)
+    return True
+
+
 def current_state(hwnd=None):
     """Скриншот + определение экрана. Возвращает (state, path)."""
     hwnd = hwnd or _hwnd()
@@ -538,6 +641,8 @@ def main():
         do_key(a[0], a[1] if len(a) > 1 else "afterkey")
     elif cmd == "seq":
         do_seq(a[0] if a else "login")
+    elif cmd == "say":
+        do_say()
     else:
         print("неизвестная команда:", cmd)
 

@@ -73,6 +73,17 @@
   },
 
   "_monitor_comment": "Фоновая проверка: есть ли server_name в списке публичных Steam-лобби. Нет N проверок подряд -> уведомление всем админам И модераторам; повтор каждые repeat_alert_seconds (0 = один раз); возврат -> сообщение «снова в списке».",
+  "hostchat": {
+    "enabled": true,
+    "channel": "World",
+    "lang": "ru",
+    "host_nick": "Host",
+    "min_online": 1,
+    "announcements": [],
+    "welcome": {"enabled": false, "text": "", "text_new": "", "delay_seconds": 30, "cooldown_hours": 12},
+    "commands": {"enabled": true, "prefix": "!", "cooldown_seconds": 20, "custom": {}}
+  },
+
   "monitor": {
     "enabled": true,
     "server_name": "MyServer",
