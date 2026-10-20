@@ -248,6 +248,7 @@ L = {
         "wd_alert.planned_restart": "🔁 Плановая перезагрузка VM: {reason}. Игрокам показан отсчёт 5 мин, мир останавливается штатно, затем перезагрузка.",
         "wd_alert.planned_reason_hard": "Steam занял {rss} МБ (порог {lim} МБ)",
         "wd_alert.planned_reason_soft": "Steam {rss} МБ, аптайм {days} сут, онлайн {online}",
+        "wd_alert.unlisted_restart": "🔁 <b>{name}</b> нет в списке серверов Steam {n} проверок подряд — штатно перезапускаю игру (игрокам отсчёт 60 с).",
     },
 
     "en": {
@@ -458,5 +459,6 @@ L = {
         "wd_alert.planned_restart": "🔁 Planned VM restart: {reason}. Players see a 5-minute countdown, the world stops gracefully, then the VM reboots.",
         "wd_alert.planned_reason_hard": "Steam uses {rss} MB (limit {lim} MB)",
         "wd_alert.planned_reason_soft": "Steam {rss} MB, uptime {days} d, online {online}",
+        "wd_alert.unlisted_restart": "🔁 <b>{name}</b> missing from the Steam server list for {n} checks in a row — restarting the game gracefully (60 s countdown for players).",
     },
 }

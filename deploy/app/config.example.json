@@ -97,6 +97,7 @@
     "max_restarts_per_hour": 8,
     "login_settle_seconds": 40,
     "login_retry_seconds": 120,
+    "restart_after_misses": 5,
     "planned_restart": {
       "enabled": true,
       "steam_rss_mb": 4000,

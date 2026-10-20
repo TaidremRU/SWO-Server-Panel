@@ -128,6 +128,8 @@ SETTINGS_SCHEMA = [
         ("watchdog.max_restarts_per_hour", "Макс. перезапусков/час", "Max restarts/hour", "int", ""),
         ("watchdog.login_settle_seconds", "Пауза перед авто-входом, с", "Login settle, s", "int", ""),
         ("watchdog.login_retry_seconds", "Повтор входа, с", "Login retry, s", "int", ""),
+        ("watchdog.restart_after_misses", "Перезапуск игры после промахов монитора", "Restart game after monitor misses",
+         "int", "сервера нет в списке Steam столько проверок подряд (монитор сервера) — штатный перезапуск игры с отсчётом 60 с. 0 = выкл"),
         ("watchdog.planned_restart.enabled", "Плановая перезагрузка VM", "Planned VM restart", "bool",
          "против утечки памяти steam.exe: игрокам — отсчёт 5 мин (exit5.txt), мир останавливается штатно, затем перезагрузка VM"),
         ("watchdog.planned_restart.steam_rss_mb", "Steam, МБ — перезагрузить в окне", "Steam MB — restart in window",

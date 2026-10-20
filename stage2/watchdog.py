@@ -74,6 +74,7 @@ class Watchdog(threading.Thread):
         self.pr_max_days = pr.get("max_uptime_days", 5)
         self.pr_window = pr.get("window", "05:00-08:00")
         self.pr_max_online = pr.get("max_online", 1)
+        self.restart_misses = int(wd.get("restart_after_misses", 5) or 0)
 
     def stop(self):
         self._stop.set()
@@ -169,6 +170,8 @@ class Watchdog(threading.Thread):
                     game_up = ok
                 else:
                     self._limit_msg()
+            if steam_up and game_up and self.restart_misses and self._login_state != "running":
+                self._unlisted_check()
             if self._rate_ok():
                 self._limit_warned = False
 
@@ -223,6 +226,42 @@ class Watchdog(threading.Thread):
                 self.alert(self._t("wd_alert.login_retry", sec=self.login_retry))
 
         threading.Thread(target=work, name="autologin", daemon=True).start()
+
+    # ---------- перезапуск игры, если сервера нет в списке Steam ----------
+    # Игра запущена, но сервер пропал из публичного списка (мир не поднялся, завис, отвалился
+    # от Steam) — бот-монитор считает промахи подряд в state["monitor_astral"]. После
+    # ``restart_after_misses`` промахов игра перезапускается штатно (exit1.txt: отсчёт 60 с,
+    # сохранение), дальше автовход. Следующий перезапуск — только ещё через столько же промахов.
+
+    def _unlisted_check(self):
+        if not self.cfg.get("monitor", {}).get("enabled", True):
+            return
+        misses = int((self.state.data.get("monitor_astral") or {}).get("misses") or 0)
+        done_at = int(self.state.data.get("unlisted_restart_misses") or 0)
+        if done_at and (misses == 0 or misses < done_at):  # сервер вернулся в список — счётчик сброшен
+            done_at = 0
+            with self.state.lock:
+                self.state.data["unlisted_restart_misses"] = 0
+            self.state.save()
+        if misses - done_at < self.restart_misses:
+            return
+        if not self._rate_ok():
+            self._limit_msg()
+            return
+        ok, _info = common.try_action_lock(self.state, "watchdog", "restartgame")
+        if not ok:
+            return
+        name = self.cfg.get("monitor", {}).get("server_name") or self.cfg.get("game_name", "")
+        logging.warning("watchdog: %s нет в списке серверов %d проверок подряд — штатный перезапуск игры",
+                        name, misses)
+        with self.state.lock:
+            self.state.data["unlisted_restart_misses"] = misses
+        self.state.save()
+        self.alert(self._t("wd_alert.unlisted_restart", name=name, n=misses))
+        ok, msg = self._gc(gamectl.restart_game(self.cfg))
+        self._last_launch = time.time()
+        self._mark_restart("game")
+        self.alert(self._t("wd_alert.result_ok" if ok else "wd_alert.result_fail", msg=msg))
 
     # ---------- плановая перезагрузка VM ----------
     # steam.exe течёт (~1 ГБ RSS/сутки) и через ~неделю падает с OUT OF MEMORY, а игра
