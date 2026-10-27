@@ -6708,7 +6708,9 @@ function adminSpace(box){
       if(claims) c=svgEl("circle",{r:3+Math.min(9,Math.sqrt(claims)),fill:"var(--s1)",stroke:"var(--panel2)","stroke-width":"1.5"},[tip]);
       else if(ships) c=svgEl("circle",{r:3,fill:"var(--s2)"},[tip]);
       else c=svgEl("circle",{r:1.6,fill:"var(--mut)",opacity:"0.55"},[tip]);
-      var g2=mk(s[1],s[2],[c, (claims||ships)? label(nm,9,4,"start","var(--fg)","11") : null]);
+      // невидимая зона клика: точка незаселённой системы (r 1.6) мышью почти не попадается
+      var hit=svgEl("circle",{r:6,fill:"transparent"},[svgEl("title",{},[tip.textContent])]);
+      var g2=mk(s[1],s[2],[hit, c, (claims||ships)? label(nm,9,4,"start","var(--fg)","11") : null]);
       g2.style.cursor="pointer";
       g2.addEventListener("click",function(){ if(!pz.wasDrag()) openSys(id); });
     });
