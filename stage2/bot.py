@@ -528,6 +528,7 @@ class Bot:
         try:
             import runner
 
+            gamectl.clear_exit_flags(self.cfg, "перед входом")
             ok, out = runner.run_nav("seq login", timeout=280)
         except Exception as e:  # noqa: BLE001
             logging.exception("login sequence error")

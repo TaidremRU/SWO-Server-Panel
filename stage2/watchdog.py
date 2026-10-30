@@ -213,6 +213,7 @@ class Watchdog(threading.Thread):
             try:
                 import runner
 
+                gamectl.clear_exit_flags(self.cfg, "перед автовходом")
                 ok, _out = runner.run_nav("seq login", timeout=280)
             except Exception:  # noqa: BLE001
                 logging.exception("auto-login error")

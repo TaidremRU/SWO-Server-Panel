@@ -23,6 +23,25 @@ WORLD_EXIT_WAIT = 180  # 3 минуты на корректную останов
 # Файлы-флаги сервера (ZGameManager.CheckExit): exit.txt — выход сразу, exit1.txt — игрокам
 # отсчёт 60 с (MsgServerStop), exit5.txt — отсчёт 300 с; затем мир сохраняется и пишет close.txt.
 EXIT5_WAIT = 480       # 5 минут отсчёта + сохранение
+EXIT_FLAGS = ("exit.txt", "exit1.txt", "exit5.txt")
+
+
+def clear_exit_flags(cfg, reason=""):
+    """Удаляет из корня мира не подхваченные флаги остановки. Мир забирает флаг,
+    только пока он запущен; если флаг пережил остановку (игра была в меню, её
+    убили по таймауту), следующий запуск мира подхватит его и сам остановится
+    через 60/300 с — так 30.10 на .114 получился цикл перезапусков."""
+    world_dir = players.find_world_dir(cfg)
+    if not world_dir:
+        return
+    for flag in EXIT_FLAGS:
+        path = os.path.join(world_dir, flag)
+        if os.path.exists(path):
+            try:
+                os.remove(path)
+                logging.info("gamectl: удалён не подхваченный %s%s", flag, " (%s)" % reason if reason else "")
+            except OSError as e:
+                logging.warning("gamectl: не удалось удалить %s: %s", path, e)
 
 
 def request_world_exit(cfg, wait=WORLD_EXIT_WAIT, flag="exit1.txt"):
@@ -63,6 +82,8 @@ def request_world_exit(cfg, wait=WORLD_EXIT_WAIT, flag="exit1.txt"):
                          time.time() - t0, flag)
             time.sleep(5)
             return
+    logging.warning("gamectl: мир не отреагировал на %s за %d с", flag, wait)
+    clear_exit_flags(cfg, "таймаут")
 
 
 def _run(cmd, timeout=30):
@@ -120,6 +141,7 @@ def start_game(cfg, ensure_steam=True, wait=60):
         if not ok:
             return False, key, params
         time.sleep(8)
+    clear_exit_flags(cfg, "перед запуском игры")
     url = "steam://rungameid/%d" % cfg["game_appid"]
     try:
         os.startfile(url)  # noqa: S606  (запуск в интерактивной сессии — намеренно)
