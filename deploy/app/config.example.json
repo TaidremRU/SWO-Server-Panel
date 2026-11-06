@@ -61,6 +61,7 @@
   "players": {
     "enabled": true,
     "backup_rotation": {"enabled": false, "keep_recent": 48, "keep_days": 14},
+    "world_guard": {"enabled": true, "auto_restore": true},
     "localserver_root": "",
     "world_dir": "",
     "world": "",

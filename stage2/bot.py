@@ -32,6 +32,7 @@ import players
 import screenshot
 import serverlist
 import sysinfo
+import worldguard
 
 # команды и callback-действия, разрешённые роли moderator
 MOD_CMDS = {"start", "help", "menu", "status", "shot", "restartgame", "login", "lang", "say"}
@@ -529,6 +530,7 @@ class Bot:
             import runner
 
             gamectl.clear_exit_flags(self.cfg, "перед входом")
+            worldguard.check_before_start(self.cfg, "перед входом")
             ok, out = runner.run_nav("seq login", timeout=280)
         except Exception as e:  # noqa: BLE001
             logging.exception("login sequence error")

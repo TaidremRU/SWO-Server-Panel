@@ -14,6 +14,7 @@ import time
 
 import players
 import sysinfo
+import worldguard
 
 # Опасные для мира операции — перед ними world_exit(), между ними — action-лок
 # (см. common.try_action_lock). Порядок и коды совпадают с cmd/op у bot.py/webui.py.
@@ -142,6 +143,7 @@ def start_game(cfg, ensure_steam=True, wait=60):
             return False, key, params
         time.sleep(8)
     clear_exit_flags(cfg, "перед запуском игры")
+    worldguard.check_before_start(cfg, "перед запуском игры")
     url = "steam://rungameid/%d" % cfg["game_appid"]
     try:
         os.startfile(url)  # noqa: S606  (запуск в интерактивной сессии — намеренно)

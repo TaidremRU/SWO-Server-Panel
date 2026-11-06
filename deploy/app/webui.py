@@ -167,6 +167,10 @@ SETTINGS_SCHEMA = [
          "игра пишет <мир>\\backup\\arhN.zip раз в timeBackupServer и не удаляет старые; панель хранит свежие + по одному в день"),
         ("players.backup_rotation.keep_recent", "Хранить свежих архивов", "Keep recent archives", "int", "48 = сутки при бэкапе раз в 30 мин"),
         ("players.backup_rotation.keep_days", "Хранить по одному в день, дней", "Keep one per day, days", "int", ""),
+        ("players.world_guard.enabled", "Проверка мира на нули перед стартом", "Zero-file check before world start", "bool",
+         "после сброса VM файлы мира бывают забиты нулями — игра тогда удаляет игрока/падает при загрузке"),
+        ("players.world_guard.auto_restore", "Восстанавливать такие файлы из бэкапов", "Restore such files from backups", "bool",
+         "из самого свежего arhN.zip с целой копией; битый файл — в logs\\game_edits"),
     ]),
     ("telegram", "Telegram", "Telegram", [
         ("telegram.allowed_user_ids", "Админы (ID)", "Admins (IDs)", "intlist", "полный доступ; нужен ≥1"),

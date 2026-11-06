@@ -11,6 +11,7 @@ import psutil
 import common
 from bot import Bot
 from watchdog import Watchdog
+import worldguard
 
 LOCK = os.path.join(common.BASE_DIR, "supervisor.lock")
 
@@ -76,6 +77,7 @@ def main():
 
         bot = Bot(cfg, state)
         wd = Watchdog(cfg, state, alert=bot.push_alert)
+        worldguard.notify = bot.push_alert
         bot.wd = wd
         wd.start()
         try:

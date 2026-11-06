@@ -11,6 +11,7 @@ import gamectl
 import i18n
 import players
 import sysinfo
+import worldguard
 
 try:
     import psutil
@@ -214,6 +215,7 @@ class Watchdog(threading.Thread):
                 import runner
 
                 gamectl.clear_exit_flags(self.cfg, "перед автовходом")
+                worldguard.check_before_start(self.cfg, "перед автовходом")
                 ok, _out = runner.run_nav("seq login", timeout=280)
             except Exception:  # noqa: BLE001
                 logging.exception("auto-login error")
