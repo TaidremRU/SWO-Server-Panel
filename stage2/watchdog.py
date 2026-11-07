@@ -143,6 +143,8 @@ class Watchdog(threading.Thread):
             self._last_game_pid = pid
             self._login_state = "idle"
             self._game_up_since = time.time() if pid else 0.0
+            if pid is not None:
+                self._unlisted_baseline()
 
         if self._prev_steam is True and not steam_up:
             self.alert(self._t("wd_alert.steam_exited"))
@@ -235,6 +237,18 @@ class Watchdog(threading.Thread):
     # от Steam) — бот-монитор считает промахи подряд в state["monitor_astral"]. После
     # ``restart_after_misses`` промахов игра перезапускается штатно (exit1.txt: отсчёт 60 с,
     # сохранение), дальше автовход. Следующий перезапуск — только ещё через столько же промахов.
+
+    def _unlisted_baseline(self):
+        """Новый процесс игры: промахи, набранные до него, не в счёт. Иначе после долгого простоя
+        (07.11: мир лежал, счётчик дорос до 10) перезапуск бьёт по только что запущенной игре,
+        пока мир ещё грузится."""
+        misses = int((self.state.data.get("monitor_astral") or {}).get("misses") or 0)
+        if misses <= int(self.state.data.get("unlisted_restart_misses") or 0):
+            return
+        with self.state.lock:
+            self.state.data["unlisted_restart_misses"] = misses
+        self.state.save()
+        logging.info("watchdog: новый процесс игры — промахи списка серверов считаю заново (было %d)", misses)
 
     def _unlisted_check(self):
         if not self.cfg.get("monitor", {}).get("enabled", True):
