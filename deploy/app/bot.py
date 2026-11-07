@@ -809,18 +809,49 @@ class Bot:
         chart_path = self._discord_chart()
         chart_name = os.path.basename(chart_path) if chart_path else None
         embed = self._discord_embed(chart_name)
-        mid = self.state.data.get("discord_stat_msg_id")
-        if mid:
-            ok, err = disc.edit(mid, embed, image_path=chart_path)
+        self._discord_cleanup(disc)
+        old = self.state.data.get("discord_stat_msg_id")
+        if old:
+            ok, err = disc.edit(old, embed, image_path=chart_path)
             if ok:
                 return
-            logging.info("discordstat: правка %s не удалась (%s), отправляю новое сообщение", mid, err)
+            # Новое сообщение — только если старого больше нет (404) или он отвергнут как
+            # недопустимый (400/403: чужой/пересозданный вебхук). При сбое сети (0), 429, 5xx
+            # старое на месте — ждём следующего цикла, иначе в канале плодятся дубли графика.
+            if getattr(disc, "last_code", 0) not in (400, 403, 404):
+                logging.warning("discordstat: правка %s не удалась (%s) — повторю в следующий раз", old, err)
+                return
+            logging.info("discordstat: правка %s не удалась (%s), отправляю новое сообщение", old, err)
         ok, mid, err = disc.post(embed, image_path=chart_path)
         if not ok:
             logging.warning("discordstat: не удалось отправить (%s)", err)
             return
         with self.state.lock:
             self.state.data["discord_stat_msg_id"] = mid
+            if old:  # на 400/403 оно может остаться в канале — пусть удалится
+                self.state.data.setdefault("discord_stat_old_ids", []).append(old)
+        self.state.save()
+        self._discord_cleanup(disc)
+
+    def _discord_cleanup(self, disc):
+        """Удалить прежние сообщения статы из ``state["discord_stat_old_ids"]`` (что не
+        удалилось — останется в списке до следующего цикла)."""
+        olds = list(self.state.data.get("discord_stat_old_ids") or [])
+        if not olds:
+            return
+        cur = self.state.data.get("discord_stat_msg_id")
+        left = []
+        for m in olds:
+            if m == cur:
+                continue
+            ok, err = disc.delete(m)
+            if ok:
+                logging.info("discordstat: старое сообщение %s удалено", m)
+            else:
+                left.append(m)
+                logging.warning("discordstat: старое сообщение %s не удалено (%s)", m, err)
+        with self.state.lock:
+            self.state.data["discord_stat_old_ids"] = left
         self.state.save()
 
     def _help_text(self, lang, role):

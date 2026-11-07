@@ -312,6 +312,17 @@ class Discord:
         if image_path:
             payload["attachments"] = []  # иначе старое вложение остаётся висеть рядом с новым
         code, data = self._send("PATCH", "%s/messages/%s" % (self.webhook_url, message_id), payload, image_path)
+        self.last_code = code  # 404 — сообщения больше нет; 0 — сеть/curl, сообщение, скорее всего, на месте
         if 200 <= code < 300:
+            return True, None
+        return False, "http %d: %s" % (code, data)
+
+    def delete(self, message_id):
+        """Удалить сообщение этого вебхука. -> (ok, error|None); уже удалённое (404) — тоже ok."""
+        code, data = self._run([CURL, "-s", "--max-time", str(self.timeout)]
+                               + (["--socks5-hostname", self.proxy_arg] if self.proxy_arg else [])
+                               + ["-X", "DELETE", "-w", "\n%{http_code}",
+                                  "%s/messages/%s" % (self.webhook_url, message_id)])
+        if 200 <= code < 300 or code == 404:
             return True, None
         return False, "http %d: %s" % (code, data)
