@@ -3,7 +3,7 @@
 Игра пишет файлы мира без атомарности. Если VM жёстко сбросить посреди записи,
 файл остаётся нужного размера, но целиком из байтов 0x00. При следующей загрузке
 игра такой файл не читает и чинит по-своему: так 06.11.2026 из-за
-``users\\user201.json`` + ``units\\unit5964.json`` она удалила игрока целиком,
+``users\\userN.json`` + ``units\\unitM.json`` одного игрока она удалила игрока целиком,
 а 09.10 битая ``maps\\map6.dt`` уронила загрузку мира.
 
 Поэтому перед запуском игры и перед автовходом (тогда мир и загружается) панель
@@ -94,7 +94,7 @@ def world_active(cfg, world_dir):
     return False
 
 
-def _archives(world_dir):
+def _archives(world_dir, limit=MAX_ARCHIVES):
     bd = os.path.join(world_dir, "backup")
     try:
         names = [n for n in os.listdir(bd) if n.lower().endswith(".zip")]
@@ -102,7 +102,7 @@ def _archives(world_dir):
         return []
     paths = [os.path.join(bd, n) for n in names]
     paths.sort(key=lambda p: os.path.getmtime(p), reverse=True)  # номера arhN плывут — по mtime
-    return paths[:MAX_ARCHIVES]
+    return paths[:limit] if limit else paths
 
 
 def _good_copy(rel, blob):
@@ -182,9 +182,140 @@ def repair(cfg, world_dir, bad):
     return fixed, failed
 
 
-def _alert(cfg, fixed, failed, bad):
+# --- Счётчики id: users/database_settings.json -------------------------------------
+# {"curUnitId": N, "curUserId": M} — последние выданные id юнитов и игроков. 07.11.2026
+# на тестовой VM файл после сбоя 06.11 стал литералом "null" (мельче MIN_SIZE, скан нулей
+# его не видит); игра так и работала, пока не понадобился новый id: рождение моба →
+# NullReferenceException в ZDataBaseData.CreateUnitId → аварийная остановка мира через
+# несколько минут после каждого старта. Счётчик из старого бэкапа отставал бы от id,
+# выданных после него, поэтому берём максимум из бэкапа и существующих файлов, а к
+# юнитам добавляем запас: id мобов живут в bots*/units.dat, файлами их не видно.
+COUNTERS_REL = "users/database_settings.json"
+UNIT_MARGIN = 1000  # пропуск id безвреден, повтор — нет
+
+
+def _parse_counters(blob):
+    """-> dict с целыми curUnitId/curUserId >= 0 или None."""
+    try:
+        if isinstance(blob, bytes):
+            blob = blob.decode("utf-8-sig")
+        d = json.loads(blob)
+    except (ValueError, UnicodeDecodeError):
+        return None
+    if not isinstance(d, dict):
+        return None
+    for k in ("curUnitId", "curUserId"):
+        v = d.get(k)
+        if not isinstance(v, int) or isinstance(v, bool) or v < 0:
+            return None
+    return d
+
+
+def _max_file_id(folder, prefix):
+    best = 0
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return 0
+    pl = len(prefix)
+    for n in names:
+        if n.startswith(prefix) and n.endswith(".json") and n[pl:-5].isdigit():
+            best = max(best, int(n[pl:-5]))
+    return best
+
+
+def _max_ids(data):
+    """-> (макс. id юнита по units/unitN.json, макс. id игрока по userN.json и user_list)."""
+    unit = _max_file_id(os.path.join(data, "units"), "unit")
+    user = _max_file_id(os.path.join(data, "users"), "user")
+    try:
+        with io.open(os.path.join(data, "users", "user_list.json"), "r", encoding="utf-8-sig") as f:
+            for u in (json.load(f) or {}).get("userInfo") or []:
+                if isinstance(u.get("Id"), int):
+                    user = max(user, u["Id"])
+    except (OSError, ValueError, AttributeError):
+        pass
+    return unit, user
+
+
+def _archive_counters(world_dir):
+    """Самые свежие целые счётчики из бэкапов -> (dict, имя архива, "дд.мм чч:мм") или None."""
+    for ap in _archives(world_dir, limit=None):
+        try:
+            with zipfile.ZipFile(ap) as z:
+                info = z.getinfo(COUNTERS_REL)
+                d = _parse_counters(z.read(info))
+        except (OSError, KeyError, zipfile.BadZipFile, RuntimeError):
+            continue
+        if d:
+            t = info.date_time
+            return d, os.path.basename(ap), "%02d.%02d %02d:%02d" % (t[2], t[1], t[3], t[4])
+    return None
+
+
+def check_counters(cfg, world_dir, auto=True):
+    """Проверить и при ``auto`` починить счётчики id. -> None, если всё в порядке, иначе
+    {"why", "fixed": bool, "unit", "user", "src"}."""
+    data = os.path.join(world_dir, "Data")
+    path = os.path.join(data, *COUNTERS_REL.split("/"))
+    try:
+        with open(path, "rb") as f:
+            raw = f.read()
+    except FileNotFoundError:
+        return None  # новый мир — файла ещё нет
+    except OSError as e:
+        logging.warning("worldguard: %s не читается: %s", COUNTERS_REL, e)
+        return None
+    cur = _parse_counters(raw)
+    max_unit, max_user = _max_ids(data)
+    if cur is None:
+        why = "содержимое %r" % raw[:40].decode("utf-8", "replace")
+    elif cur["curUnitId"] < max_unit or cur["curUserId"] < max_user:
+        why = "отстают от файлов: curUnitId=%d (есть unit%d), curUserId=%d (есть user%d)" % (
+            cur["curUnitId"], max_unit, cur["curUserId"], max_user)
+    else:
+        return None
+    logging.warning("worldguard: %s испорчен — %s", COUNTERS_REL, why)
+    res = {"why": why, "fixed": False, "unit": None, "user": None, "src": None}
+    if not auto:
+        return res
+    arch = _archive_counters(world_dir)
+    a = arch[0] if arch else {"curUnitId": 0, "curUserId": 0}
+    unit = max(a["curUnitId"], max_unit, (cur or {}).get("curUnitId", 0)) + UNIT_MARGIN
+    user = max(a["curUserId"], max_user, (cur or {}).get("curUserId", 0))
+    new = dict(cur or a)  # прочие поля, если появятся, — из текущего или бэкапа
+    new.update({"curUnitId": unit, "curUserId": user})
+    base = cfg.get("base_dir", os.path.dirname(os.path.abspath(__file__)))
+    bk = os.path.join(base, "logs", "game_edits", datetime.now().strftime("%Y%m%d_%H%M%S") + "_worldguard")
+    try:
+        os.makedirs(os.path.join(bk, "users"), exist_ok=True)
+        with open(os.path.join(bk, *COUNTERS_REL.split("/")), "wb") as f:
+            f.write(raw)
+        tmp = path + ".swtmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(json.dumps(new, separators=(",", ":")))
+        os.replace(tmp, path)
+    except OSError as e:
+        logging.error("worldguard: %s не исправлен: %s", COUNTERS_REL, e)
+        return res
+    src = "%s (%s)" % (arch[1], arch[2]) if arch else "—"
+    res.update({"fixed": True, "unit": unit, "user": user, "src": src})
+    logging.warning("worldguard: %s исправлен: curUnitId=%d, curUserId=%d (бэкап %s, файлы unit%d/user%d, "
+                    "запас %d), старый — в %s", COUNTERS_REL, unit, user, src, max_unit, max_user, UNIT_MARGIN, bk)
+    return res
+
+
+def _alert(cfg, fixed, failed, bad, counters=None):
     lang = i18n.norm((cfg.get("telegram") or {}).get("default_lang", i18n.DEFAULT))
     lines = []
+    if counters:
+        if counters["fixed"]:
+            lines.append(i18n.t(lang, "wg.counters", why=counters["why"], unit=counters["unit"],
+                                user=counters["user"], src=counters["src"]))
+        else:
+            lines.append(i18n.t(lang, "wg.counters_bad", why=counters["why"]))
+        if not bad:
+            return _send(lines)
     if fixed:
         lines.append(i18n.t(lang, "wg.fixed", n=len(fixed)))
         lines += ["• <code>%s</code> ← %s (%s)" % (r, a, w) for r, a, w in fixed[:15]]
@@ -194,6 +325,10 @@ def _alert(cfg, fixed, failed, bad):
     if not fixed and not failed:
         lines.append(i18n.t(lang, "wg.found", n=len(bad)))
         lines += ["• <code>%s</code>" % r for r in bad[:15]]
+    _send(lines)
+
+
+def _send(lines):
     if notify:
         try:
             notify("\n".join(lines))
@@ -254,13 +389,15 @@ def check_before_start(cfg, reason=""):
         if bad:
             logging.warning("worldguard: файлы из нулей: %s", ", ".join(bad))
             fixed, failed = repair(cfg, world_dir, bad) if auto else ([], [])
-            _alert(cfg, fixed, failed, bad)
+        counters = check_counters(cfg, world_dir, auto)  # после repair: файлы юнитов уже целые
+        if bad or counters:
+            _alert(cfg, fixed, failed, bad, counters)
         if not failed and (auto or not bad):  # оставшиеся битыми — пусть попадут и в следующую проверку
             st.update({"world": world_dir, "last": t0})
             if full:
                 st["full"] = t0
             _save_state(cfg, st)
-        return {"bad": bad, "fixed": fixed, "failed": failed}
+        return {"bad": bad, "fixed": fixed, "failed": failed, "counters": counters}
     except Exception:  # noqa: BLE001
         logging.exception("worldguard: ошибка проверки")
         return None
@@ -282,3 +419,7 @@ if __name__ == "__main__":  # ручной прогон: python worldguard.py �
     for r in b:
         f = _find_copy(r, arch, zc)
         print(" ", r, "->", ("%s %s" % (os.path.basename(f[0]), f[1].date_time)) if f else "НЕТ ЦЕЛОЙ КОПИИ")
+    cr = check_counters(c, wd, auto=False)
+    mu, mus = _max_ids(os.path.join(wd, "Data"))
+    print("счётчики id:", "в порядке" if not cr else "ИСПОРЧЕНЫ — " + cr["why"],
+          "| файлы: unit%d, user%d" % (mu, mus), "| бэкап:", _archive_counters(wd))
