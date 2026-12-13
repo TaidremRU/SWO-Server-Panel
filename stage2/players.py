@@ -3188,6 +3188,21 @@ def season_rating(cfg):
             "tiers": list(REWARD_TIERS), "payouts": [{"ts": k, "n": v} for k, v in list(payouts.items())[-10:]][::-1]}
 
 
+def station_records(world_dir):
+    """Метаданные станций. Номер station<N>.json — номер карты map<N>.dt."""
+    folder = os.path.join(world_dir, "Data", "stations")
+    try:
+        files = sorted(os.listdir(folder))
+    except OSError:
+        return
+    for name in files:
+        match = re.fullmatch(r"station([1-9]\d*)\.json", name)
+        if match:
+            station = _read_json(os.path.join(folder, name))
+            if isinstance(station, dict) and station:
+                yield int(match.group(1)), station
+
+
 def space_fleet(cfg):
     """Корабли в космосе по владельцам (из space\\units.dt) + станции игроков
     (Data\\stations\\station*.json)."""
@@ -5674,21 +5689,13 @@ def map_labels(cfg, index_path=None):
             out[mid] = {"name": o["name"], "kind": _SPACE_KIND_RU.get(o["kind"], o["kind"]), "star": st,
                         "star_name": rng[i][3] or ("#%s" % st)}
     # станции игроков: у каждой своя карта map<id>.dt, в звёздных системах (star*.json) их нет
-    sd = os.path.join(wd, "Data", "stations")
-    try:
-        files = os.listdir(sd)
-    except OSError:
-        files = []
     have = set(ids)
-    for f in files:
-        m = re.match(r"station(\d+)\.json$", f)
-        if not m or int(m.group(1)) not in have or int(m.group(1)) in out:
-            continue
-        stn = _read_json(os.path.join(sd, f)) or {}
-        st = stn.get("starId") or 1
-        sname = next((r[3] for r in rng if r[2] == st), None)
-        out[int(m.group(1))] = {"name": stn.get("name") or "#%s" % m.group(1), "kind": "станция", "star": st,
-                                "star_name": sname or ("#%s" % st)}
+    for mid, station in station_records(wd):
+        if mid in have and mid not in out:
+            st = station.get("starId") or 1
+            sname = next((r[3] for r in rng if r[2] == st), None)
+            out[mid] = {"name": station.get("name") or "#%s" % mid, "kind": "станция", "star": st,
+                        "star_name": sname or ("#%s" % st)}
     return out
 
 

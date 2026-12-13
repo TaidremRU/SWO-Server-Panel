@@ -1314,18 +1314,31 @@ class PlayerWeb:
 
     # ------------------------------------------------------------ «где лежит?»
     def _api_where(self, uid, q):
-        """Всё моё имущество одним списком: с собой, склад, сундуки на моих участках,
-        склад терминала и магазинов, выставленное на продажу, трюмы моих кораблей.
-        ?q= — фильтр по названию. Только своё."""
+        """Поиск по личному имуществу и хранилищам доступных станций."""
         full = self._cached(("where", uid), 60, lambda: self._where_all(uid))
         if not full.get("ok"):
             return full
-        places = [dict(p, items=list(p["items"])) for p in full["places"]]
+        places = full["places"]
+        wd = players.find_world_dir(self.cfg)
+        if wd and players.mapdt is not None:
+            stations = self._my_station_maps(wd, uid)
+            if stations:
+                maps = self._chest_maps(wd, {}, stations)
+                station_ids = {mp["map"] for mp in maps}
+                # Если у игрока уже был участок на станции, считаем его сундуки только один раз.
+                places = [p for p in places if p.get("map") not in station_ids]
+                places.extend(self._chest_places(maps))
+        places = [dict(p) for p in places]
         t = ((q.get("q") or [""])[0]).strip().lower()
         if t:
             for p in places:
                 p["items"] = [x for x in p["items"] if t in x["name"].lower() or t in (x["id"] or "").lower()]
             places = [p for p in places if p["items"]]
+        return {"ok": True, "places": places, "total": self._where_totals(places),
+                "market_pending": full["market_pending"]}
+
+    @staticmethod
+    def _where_totals(places):
         tot = collections.OrderedDict()
         for p in places:
             for x in p["items"]:
@@ -1333,8 +1346,7 @@ class PlayerWeb:
                 e = tot.setdefault(k, {"id": x["id"], "name": x["name"], "count": 0, "places": 0})
                 e["count"] += x["count"]
                 e["places"] += 1
-        return {"ok": True, "places": places, "total": sorted(tot.values(), key=lambda x: -x["count"]),
-                "market_pending": full["market_pending"]}
+        return sorted(tot.values(), key=lambda x: -x["count"])
 
     def _where_all(self, uid):
         wd = players.find_world_dir(self.cfg)
@@ -1358,11 +1370,9 @@ class PlayerWeb:
         a = (det.get("avatar") or {}) if det.get("ok") else {}
         for key, kind, title in (("carry", "carry", "С собой"), ("stash", "stash", "Склад персонажа")):
             add(kind, title, [(r.get("name"), players.item_label(r.get("name")), r.get("count")) for r in a.get(key) or []])
-        ch = self._api_my_chests(uid, {})
-        for mp in ch.get("maps") or []:
-            for c in mp.get("containers") or []:
-                add("ground" if c.get("ground") else "chest", "%s · %s · %d, %d" % (mp["name"], c["what"], c["x"], c["y"]),
-                    [(x.get("id"), x.get("name"), x.get("count")) for x in c.get("items") or []])
+        raw = players._read_json(players._user_file(wd, uid)) or {}
+        if players.mapdt is not None:
+            places.extend(self._chest_places(self._chest_maps(wd, raw, {})))
         if self._market["data"]:
             for t in self._trade_own["terminals"]:
                 if t["owner_id"] == uid:
@@ -1843,29 +1853,65 @@ class PlayerWeb:
         hit = self._cache.get(key)
         return hit[1] if hit else (self._containers_refresh(wd, mp) or {"ok": False})
 
+    @staticmethod
+    def _my_station_maps(wd, uid, raw=None):
+        if raw is None:
+            raw = players._read_json(players._user_file(wd, uid)) or {}
+        clan_id = raw.get("clanId") or 0
+        maps = {}
+        for mp, station in players.station_records(wd):
+            station_clan = station.get("clanId") or 0
+            if not isinstance(station_clan, int):
+                continue
+            if station_clan > 0:
+                if station_clan != clan_id:
+                    continue
+                kind = "clan"
+            elif station.get("userId") == uid:
+                kind = "personal"
+            else:
+                continue
+            maps[mp] = {"name": station.get("name") or "#%s" % mp, "station": kind}
+        return maps
+
+    @staticmethod
+    def _chest_places(maps):
+        for mp in maps:
+            for c in mp["containers"]:
+                yield {"kind": "ground" if c["ground"] else "chest",
+                       "where": "%s · %s · %d, %d" % (mp["name"], c["what"], c["x"], c["y"]),
+                       "map": mp["map"], "station": mp.get("station"), "items": c["items"]}
+
     def _api_my_chests(self, uid, q):
-        """Что лежит в хранилищах на МОИХ участках: сундуки и прочие ёмкости + брошенное
-        на землю. Природные клады (slot underground) не показываем — это находка
-        для лопаты, а не «моё»."""
         wd = players.find_world_dir(self.cfg)
         if not wd or players.mapdt is None:
             return {"ok": False, "error": "каталог мира не найден"}
         raw = players._read_json(players._user_file(wd, uid)) or {}
+        stations = self._my_station_maps(wd, uid, raw)
+        return {"ok": True, "maps": self._chest_maps(wd, raw, stations)}
+
+    def _chest_maps(self, wd, raw, stations):
+        """Хранилища и предметы на земле на своих участках и по всей доступной станции."""
         mine = {}
         for t in raw.get("userTerritories") or []:
             p = t.get("pos") or {}
             if t.get("mapId") is not None and p.get("x") is not None:
                 mine.setdefault(t["mapId"], set()).add((int(p["x"]), int(p["y"])))
+        map_ids = sorted(mine.keys() | stations.keys())
+        if not map_ids:
+            return []
         blocks, items = players._load_blocks(wd), players.load_items(wd)
-        names = self._map_names()
+        names = self._map_names() if mine else {}
         out = []
-        for mp, blk in sorted(mine.items()):
+        for mp in map_ids:
+            blk = mine.get(mp, ())
+            station = stations.get(mp)
             d = self._map_containers(wd, mp)
             if not d.get("ok"):
                 continue
             rows = []
             for c in d.get("containers") or []:
-                if c["slot"] == "underground" or (c["x"] // 8, c["y"] // 8) not in blk:
+                if c["slot"] == "underground" or (not station and (c["x"] // 8, c["y"] // 8) not in blk):
                     continue
                 bslug = blocks.get(c.get("block")) if c.get("block") is not None else None
                 what = players.item_label(bslug) if bslug and bslug in players._ITEM_NAMES_RU else \
@@ -1880,8 +1926,9 @@ class PlayerWeb:
                                        for t, n in merged.items()],
                              "total": c["total"]})
             rows.sort(key=lambda r: (r["ground"], -r["total"]))
-            out.append({"map": mp, "name": names.get(mp) or "карта %s" % mp, "territories": len(blk), "containers": rows})
-        return {"ok": True, "maps": out}
+            out.append({"map": mp, "name": names.get(mp) or "карта %s" % mp, "territories": len(blk),
+                        "containers": rows, **(station or {})})
+        return out
 
     # ------------------------------------------------------------ карта своих участков
     def _my_map_ids(self, uid):
@@ -2209,7 +2256,7 @@ var EN_DICT={
   "Где лежит?":"Where is it?",
   "Корабли":"Ships",
   "Что ищем? Например: уголь":"What are you looking for? E.g.: coal",
-  "Всё ваше одним поиском: с собой, склад персонажа, сундуки на ваших участках, склад торгового терминала и магазинов, трюмы кораблей. Пусто — показать всё.":"Everything you own in one search: carried, character storage, chests on your plots, trade terminal and shop storage, ship holds. Empty = show everything.",
+  "Поиск по инвентарю, складу, сундукам на участках и станциях, торговым складам и трюмам. Пусто — показать всё.":"Search your inventory and storage, plot and station chests, trade storage, and ship holds. Leave blank to show everything.",
   "С собой":"Carried",
   "Склад персонажа":"Character storage",
   "Склад торгового терминала":"Trade terminal storage",
@@ -2321,14 +2368,17 @@ var EN_DICT={
   "Введите ваш админский пароль (не игровой).":"Enter your admin password (not the game one).",
   "Отмена":"Cancel",
   "Сундуки":"Chests",
+  "Личная станция":"Personal station",
+  "Клановая станция":"Clan station",
+  "Нет участков или доступных станций.":"No plots or accessible stations.",
   "Мои сундуки":"My chests",
   "Найти предмет в сундуках":"Find an item in chests",
   "Где (X, Y)":"Where (X, Y)",
   "Лежит":"Contents",
   "участков: ":"territories: ",
   "хранилищ: ":"storages: ",
-  "Всего на моих участках":"Total on my territories",
-  "Сундуки и прочие хранилища на ваших участках, а также брошенное на землю. Данные обновляются раз в 5 минут.":"Chests and other storages on your territories, plus items dropped on the ground. Data refreshes every 5 minutes.",
+  "Всего в хранилищах":"Total in storage",
+  "Хранилища и предметы на земле на ваших участках, личных и клановых станциях.":"Storage and dropped items on your plots, personal stations, and clan stations.",
   "Неверный ник или пароль":"Wrong nickname or password",
   "Слишком много попыток, подождите":"Too many attempts, please wait",
   "Сессия истекла":"Session expired",
@@ -3165,10 +3215,13 @@ function tabChat(m){
 }
 
 // ---------------------------------------------------------------- сундуки
+function stationLabel(kind){
+  return L(kind==="clan"? "Клановая станция" : "Личная станция");
+}
 function tabChests(m){
   var box=el("div"); m.appendChild(box);
   load(box,"/api/my-chests",function(d){
-    if(!d.maps.length){ box.appendChild(card(L("Мои сундуки"),[el("div",{class:"muted"},[L("У вас пока нет участков.")])])); return; }
+    if(!d.maps.length){ box.appendChild(card(L("Мои сундуки"),[el("div",{class:"muted"},[L("Нет участков или доступных станций.")])])); return; }
     var q=el("input",{placeholder:L("Найти предмет в сундуках"),style:"width:100%"}), list=el("div");
     function draw(){
       list.innerHTML=""; var t=q.value.trim().toLowerCase(), tot={};
@@ -3178,13 +3231,14 @@ function tabChests(m){
         var body= rows.length? el("div",{class:"scroll",style:"max-height:520px"},[table([L("Что"),L("Где (X, Y)"),L("Лежит")],rows,function(c){
             return [withIco(c.block,c.what,24), c.x+", "+c.y, el("div",{class:"ibtns"},c.items.map(function(x){ return itemBtn(x.id,x.name,x.count,goBook,L("Открыть в справочнике")); }))]; })])
           : el("div",{class:"muted"},[t? L("ничего не нашлось") : L("пусто")]);
-        list.appendChild(card(mp.name+" · "+L("участков: ")+mp.territories+" · "+L("хранилищ: ")+mp.containers.length,[body]));
+        var title=mp.station? stationLabel(mp.station)+" · "+mp.name : mp.name+" · "+L("участков: ")+mp.territories;
+        list.appendChild(card(title+" · "+L("хранилищ: ")+mp.containers.length,[body]));
       });
       var all=Object.keys(tot).map(function(k){ return tot[k]; }).sort(function(a,b){ return b.n-a.n; });
-      if(all.length) list.insertBefore(card(L("Всего на моих участках"),[el("div",{class:"ibtns"},all.map(function(x){ return itemBtn(x.id,x.name,x.n,goBook,L("Открыть в справочнике")); }))]), list.firstChild);
+      if(all.length) list.insertBefore(card(L("Всего в хранилищах"),[el("div",{class:"ibtns"},all.map(function(x){ return itemBtn(x.id,x.name,x.n,goBook,L("Открыть в справочнике")); }))]), list.firstChild);
     }
     var tm; q.addEventListener("input",function(){ clearTimeout(tm); tm=setTimeout(draw,200); });
-    box.appendChild(card(L("Мои сундуки"),[q, el("div",{class:"muted small",style:"margin-top:6px"},[L("Сундуки и прочие хранилища на ваших участках, а также брошенное на землю. Данные обновляются раз в 5 минут.")])]));
+    box.appendChild(card(L("Мои сундуки"),[q, el("div",{class:"muted small",style:"margin-top:6px"},[L("Хранилища и предметы на земле на ваших участках, личных и клановых станциях.")])]));
     box.appendChild(list); draw();
   });
 }
@@ -3194,7 +3248,7 @@ function tabWhere(m){
   var q=el("input",{placeholder:L("Что ищем? Например: уголь"),style:"width:100%"}), list=el("div");
   try{ q.value=localStorage.getItem("swp_wq")||""; }catch(e){}
   m.appendChild(card(L("Где лежит?"),[q, el("div",{class:"muted small",style:"margin-top:6px"},
-    [L("Всё ваше одним поиском: с собой, склад персонажа, сундуки на ваших участках, склад торгового терминала и магазинов, трюмы кораблей. Пусто — показать всё.")])]));
+    [L("Поиск по инвентарю, складу, сундукам на участках и станциях, торговым складам и трюмам. Пусто — показать всё.")])]));
   m.appendChild(list);
   var KIND={carry:L("С собой"),stash:L("Склад персонажа"),terminal:L("Склад торгового терминала")};
   function run(){
@@ -3204,7 +3258,8 @@ function tabWhere(m){
       list.appendChild(card(L("Итого")+" · "+d.total.length,[el("div",{class:"ibtns"},d.total.map(function(x){
         return itemBtn(x.id,x.name,x.count,goBook,L("Открыть в справочнике")); }))]));
       list.appendChild(card(L("Где именно"),[el("div",{class:"scroll",style:"max-height:70vh"},[table([L("Где"),L("Что")],d.places,function(p){
-        return [KIND[p.kind]||p.where, el("div",{class:"ibtns"},p.items.map(function(x){ return itemBtn(x.id,x.name,x.count,goBook,L("Открыть в справочнике")); }))]; })])]));
+        var where=p.station? stationLabel(p.station)+" · "+p.where : KIND[p.kind]||p.where;
+        return [where, el("div",{class:"ibtns"},p.items.map(function(x){ return itemBtn(x.id,x.name,x.count,goBook,L("Открыть в справочнике")); }))]; })])]));
       if(d.market_pending) list.appendChild(el("div",{class:"muted small"},[L("Склад терминала появится через пару минут — идёт сбор данных рынка.")]));
     });
   }

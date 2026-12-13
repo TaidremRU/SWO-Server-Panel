@@ -3007,6 +3007,21 @@ def season_rating(cfg):
             "tiers": list(REWARD_TIERS), "payouts": [{"ts": k, "n": v} for k, v in list(payouts.items())[-10:]][::-1]}
 
 
+def station_records(world_dir):
+    """Метаданные станций. Номер station<N>.json — номер карты map<N>.dt."""
+    folder = os.path.join(world_dir, "Data", "stations")
+    try:
+        files = sorted(os.listdir(folder))
+    except OSError:
+        return
+    for name in files:
+        match = re.fullmatch(r"station([1-9]\d*)\.json", name)
+        if match:
+            station = _read_json(os.path.join(folder, name))
+            if isinstance(station, dict) and station:
+                yield int(match.group(1)), station
+
+
 def space_fleet(cfg):
     """Корабли в космосе по владельцам (из space\\units.dt) + станции игроков
     (Data\\stations\\station*.json)."""
